@@ -8,7 +8,7 @@
  * nothing when it has none, so a block never stands empty.
  */
 const kit = require('openvibe-shared/kit');
-const { html, raw, render } = require('./html');
+const { esc, html, raw, render } = require('./html');
 const cities = require('../aggregate/cities');
 
 /** The stylesheets a front page loads after app.css: the kit's controls and folds, then its cards and rails. */
@@ -60,7 +60,14 @@ const faq = (items) => (items || []).map((f) => raw(kit.fold({ title: f.question
  */
 function search({ action, placeholder, label = 'Where', kinds, kindText, kind, kindLabel = 'Looking for', go }) {
     const select = html`<select name="kind" aria-label="${kindLabel}">${kinds.map((k) => html`<option value="${k}"${k === kind ? raw(' selected') : ''}>${kindText[k]}</option>`)}</select>`;
-    return raw(kit.find({ action, name: 'q', placeholder, label, required: true, maxlength: 200, extra: render(select), button: { icon: 'forward', label: go }, id: 'home-q' }));
+    // UI note #122 (12-08): on a phone the place field had a third of the row, the network's rotating prompt ("What rent
+    // costs i…") replaced "City or ZIP", and the search was an arrow alone. The prompt stays this field's own, the button
+    // says what it does, and the row wraps on phones (css/home.css .home-find).
+    const form = kit.find({ action, name: 'q', placeholder, label, required: true, maxlength: 200, extra: render(select), button: { icon: 'forward', label: go }, id: 'home-q' })
+        .replace('<form class="ovk-find', '<form class="ovk-find home-find')
+        .replace('<input id="home-q" ', '<input id="home-q" data-ov-trending="off" ')
+        .replace(/(<button type="submit" class="ovk-go"[^>]*>[\s\S]*?<\/svg>)(<\/button>)/, `$1<span class="home-go">${esc(go || 'Search')}</span>$2`);
+    return raw(form);
 }
 
 /** Up to two small doors under the search: [{ href, label }]. */

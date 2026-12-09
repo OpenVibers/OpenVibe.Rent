@@ -68,7 +68,10 @@ const BOOST = /<script src="\/shared\/boost\.js\?v=[0-9a-f]{12}" data-main="#mai
         // (room.css); no Kit 2 file and no kit script (no menus on these cards; wide screens wrap the rails).
         assert.ok(/\/shared\/kit\.css\?v=/.test(r.text) && /\/shared\/room\.css\?v=/.test(r.text), 'kit.css and room.css');
         assert.ok(!/\/shared\/kit-data\.css|\/shared\/kit-web\.js|\/shared\/kit-data-web\.js/.test(r.text), 'nothing the home does not draw');
-        assert.ok(r.text.includes('<dl class="ovk-stats"') && r.text.includes('<form class="ovk-find"'), 'the numbers as one strip; the search as the kit\'s pill');
+        assert.ok(r.text.includes('<dl class="ovk-stats"') && /<form class="ovk-find[ "]/.test(r.text), 'the numbers as one strip; the search as the kit\'s pill');
+        // UI note #122 (12-08): the place keeps its own prompt (no rotating one), and the button says what it does on phones.
+        assert.ok(r.text.includes('<input id="home-q" data-ov-trending="off" '), 'the place field keeps "City or ZIP"');
+        assert.match(r.text, /<span class="home-go">Search every site<\/span><\/button>/, 'the button\'s word');
         assert.ok(!r.text.includes('/home/') && !r.text.includes('/mnt/'), 'no local filesystem path on the page');
     });
 
