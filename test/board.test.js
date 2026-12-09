@@ -91,6 +91,10 @@ const ZL = 'https://www.zillow.com/homedetails/123-Main-St-Salt-Lake-City-UT-841
         });
 
         await check('the page forms: keep, move, edit and remove — from this site only', async () => {
+            // UI note #260 (12-08): an empty board's first action is the form (Paste a listing link), searching the other way in.
+            const empty = await t.get('/board', { as: lee });
+            assert.ok(empty.text.includes('<a class="sc-btn sc-primary" href="#h-add">Paste a listing link</a>'), 'straight to the form');
+            assert.ok(empty.text.includes('<h2 id="h-add">Keep a listing</h2>'), 'the form it goes to');
             const cross = await t.get('/board', { as: lee, form: { url: ZL }, headers: { 'sec-fetch-site': 'cross-site' } });
             assert.strictEqual(cross.status, 403, 'a cross-site form cannot act as the person');
 
