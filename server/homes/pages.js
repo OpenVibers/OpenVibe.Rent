@@ -224,7 +224,8 @@ ${records ? html`<aside class="homes-card"><h3>Property records in ${STATE_TITLE
             localStyles: ['css/everywhere.css', 'css/homes.css'],
             body: html`<h1>Mortgage calculator</h1>
 <p class="sc-lede">A fixed-rate loan's monthly cost, worked out from the numbers you type. Nothing is saved or sent anywhere; the rate is yours to find (a lender's quote, or today's average).</p>
-<form class="search-form homes-calc" method="get" action="/mortgage">
+<div class="calc-layout">
+<form class="search-form homes-calc calc-form calc-main" method="get" action="/mortgage">
 ${field('price', 'Home price ($)', v.price, '450000', ' required')}
 ${field('down', 'Down payment (%)', v.down, '20')}
 ${field('rate', 'Interest rate (% a year)', v.rate, '6.5', ' required')}
@@ -233,7 +234,9 @@ ${field('tax', 'Property tax ($ a year)', v.tax, 'Optional')}
 ${field('ins', 'Home insurance ($ a year)', v.ins, 'Optional')}
 ${field('hoa', 'HOA ($ a month)', v.hoa, 'Optional')}
 <p><button class="sc-btn sc-primary" type="submit">Work it out</button></p></form>
+<div class="calc-side">
 ${out && out.error ? notice(out.error, 'warn') : ''}
+${!out ? html`<aside class="calc-wait"><h2>Each month</h2><p>Type a home price and a rate, then Work it out: the month's cost shows here, split into the loan, tax, insurance and HOA.</p></aside>` : ''}
 ${out && !out.error ? html`<section class="homes-result" aria-labelledby="h-result"><h2 id="h-result">About ${money(out.total)} a month</h2>
 <table class="homes-table"><tbody>
 <tr><th scope="row">Loan</th><td>${money(out.loan)}</td></tr>
@@ -244,7 +247,8 @@ ${out.hoa ? html`<tr><th scope="row">HOA</th><td>${money(out.hoa)}</td></tr>` : 
 <tr class="homes-total"><th scope="row">Each month</th><td>${money(out.total)}</td></tr>
 <tr><th scope="row">Interest over ${out.payments} payments</th><td>${money(out.totalInterest)}</td></tr>
 </tbody></table>
-<p class="small muted">A down payment under 20 % usually adds mortgage insurance (PMI), which is not included. Lenders also charge closing costs. This is arithmetic, not a loan offer.</p></section>` : ''}`,
+<p class="small muted">A down payment under 20 % usually adds mortgage insurance (PMI), which is not included. Lenders also charge closing costs. This is arithmetic, not a loan offer.</p></section>` : ''}
+</div></div>`,
         });
     });
 
