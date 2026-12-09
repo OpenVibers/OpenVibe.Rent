@@ -78,7 +78,9 @@ form.inline { display: inline; }
 .search-form input:focus-visible, .search-form select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #3b82f6) 70%, transparent); outline-offset: 1px; border-color: var(--accent, #3b82f6); }
 .field-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .search-form > p { display: flex; gap: 8px; margin: 2px 0 0; }
-@media (max-width: 620px) { .field-row { grid-template-columns: 1fr 1fr; } }
+/* On a phone "Looking for" has the whole row, so its long choices read in full; Up to and Bedrooms share the next (12-09,
+   UI note #125: "Homes for …" was cut while Bedrooms sat alone). */
+@media (max-width: 620px) { .field-row { grid-template-columns: 1fr 1fr; } .field-row > .field:first-child:nth-last-child(3) { grid-column: 1 / -1; } }
 
 /* Signed out on /post: what posting asks for. */
 .post-preview { margin-top: 18px; }
