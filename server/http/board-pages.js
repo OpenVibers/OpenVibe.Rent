@@ -95,7 +95,9 @@ ${rows.length ? html`<nav class="bd-summary" aria-label="Your board by status">$
 ${groups.map((g) => html`<section class="sc-sec" aria-labelledby="g-${g.st}"><h2 id="g-${g.st}">${GROUP_TITLE[g.st]} <span class="muted">${g.rows.length}</span></h2>
 <ul class="bd-list">${g.rows.map(item)}</ul></section>`)}
 <p class="small muted">${rows.length} of the ${board.MAX_ITEMS} listings a board holds.</p>`
-        : html`<div class="bd-empty"><p><b>Nothing on your board yet.</b></p><p class="muted"><a href="/everywhere">Search every rental site</a>, open a listing on its own site, and keep it here with its link.</p></div>`}
+        // UI note #260 (12-08): someone who already has a listing link was sent to the search first, and the form was below
+        // the fold on a phone: Paste a listing link goes straight to it; searching is the other way in.
+        : html`<div class="bd-empty"><p><b>Nothing on your board yet.</b></p><p><a class="sc-btn sc-primary" href="#h-add">Paste a listing link</a> <a class="sc-btn" href="/everywhere">Search every rental site</a></p><p class="muted">Found a place on another site? Keep it here with its link, rent and notes.</p></div>`}
 ${fromQuery || error ? '' : addForm(v)}
 <section class="sc-sec" aria-labelledby="h-bm"><h2 id="h-bm">Keep listings from any site in one click</h2>
 <p><b>With the OpenVibe Companion</b> browser extension, press <i>Keep on my Rent board</i> on any listing's page. <a href="https://openvibe.coupons/companion">Get the Companion</a> (Chrome, Edge, Brave and Firefox; it reads the tab only when you open it).</p>
