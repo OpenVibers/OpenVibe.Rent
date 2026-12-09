@@ -81,7 +81,7 @@ function mountCityPages(r, { config, page, fmr = null, rentCpi = null }) {
     const crumbsLd = (items) => seo.jsonLd.breadcrumbs(items.map((i) => ({ name: i.label, url: `${base()}${i.href}` })));
 
     const fairForm = (v = {}, { city = null } = {}) => html`<form class="search-form fair-form" method="get" action="/fair">
-${city ? html`<input type="hidden" name="city" value="${city.state.toLowerCase()}/${city.slug}">` : html`<div class="field"><label for="fc">City</label><input id="fc" name="where" type="search" required maxlength="120" placeholder="City and state, e.g. Austin, TX" value="${v.where || ''}" autocomplete="address-level2"></div>`}
+${city ? html`<input type="hidden" name="city" value="${city.state.toLowerCase()}/${city.slug}">` : html`<div class="field"><label for="fc">City</label><input id="fc" name="where" type="search" autocomplete="off" required maxlength="120" placeholder="City and state, e.g. Austin, TX" value="${v.where || ''}" autocomplete="off"></div>`}
 <div class="fair-row"><div class="field"><label for="fb">Bedrooms</label><select id="fb" name="beds">${cities.SIZES.map((s) => html`<option value="${s.beds}"${String(s.beds) === String(v.beds ?? 1) ? raw(' selected') : ''}>${s.text}</option>`)}</select></div>
 <div class="field"><label for="fr">Monthly rent, $</label><input id="fr" name="rent" type="number" min="1" max="100000" step="1" inputmode="numeric" required placeholder="1500" value="${v.rent || ''}"></div></div>
 <p><button class="sc-btn sc-primary" type="submit">Check the rent</button></p>

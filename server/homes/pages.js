@@ -48,7 +48,7 @@ function createHomesRoutes(ctx) {
     const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
     const searchForm = (v) => html`<form class="search-form everywhere-form" method="get" action="/search" role="search">
-<div class="field"><label for="hq">Where</label><input id="hq" name="q" type="search" required maxlength="120" placeholder="A city and state, or a ZIP code" value="${v.q || ''}" autocomplete="address-level2"></div>
+<div class="field"><label for="hq">Where</label><input id="hq" name="q" type="search" autocomplete="off" required maxlength="120" placeholder="A city and state, or a ZIP code" value="${v.q || ''}" autocomplete="off"></div>
 <div class="field-row">
 <div class="field"><label for="hk">Looking for</label><select id="hk" name="kind">${sites.KINDS.map((k) => html`<option value="${k}"${k === v.kind ? raw(' selected') : ''}>${sites.KIND_TEXT[k]}</option>`)}</select></div>
 <div class="field"><label for="hm">Up to</label><input id="hm" name="max" type="number" min="1" max="100000000" step="1" inputmode="numeric" placeholder="Any price" value="${v.max || ''}"></div>
