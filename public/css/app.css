@@ -130,3 +130,23 @@ svg.rent-trend { max-width: 100%; height: auto; }
 }
 /* Design rule 201 (the owner, 11-14): a page starts within 12 px of the bar, 8 px on a phone. */
 @media (max-width: 640px) { .page { padding-top: 8px; } }
+
+/* A calculator page on a wide screen (the mortgage calculator, Is this rent fair?): the form on the left, its result on
+   the right, the result (or what it will show) beside the numbers instead of under them; on a phone, one column, the
+   form first (UI notes #123 #124 #126 #127, 12-08: half-width forms with a blank right side). */
+.calc-layout { display: grid; gap: 16px; margin-top: 14px; }
+.calc-layout > .calc-main { margin: 0; max-width: none; }
+.calc-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.calc-side > * { margin: 0; max-width: none; }
+.calc-wait { display: none; }
+@media (min-width: 900px) {
+    .calc-layout { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
+    .calc-side { position: sticky; top: 72px; }
+    .calc-wait { display: block; padding: 16px 18px; border-radius: 14px; border: 1px dashed var(--border-light, #2c3d5c); color: var(--text-secondary, #96a7c2); }
+    .calc-wait h2 { margin: 0 0 6px; font-size: 1.05rem; color: var(--text-primary, #e6edf7); }
+    .calc-wait p { margin: 0; }
+}
+@media (min-width: 600px) {
+    .calc-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .calc-form > p { grid-column: 1 / -1; }
+}

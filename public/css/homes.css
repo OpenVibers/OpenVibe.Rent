@@ -8,6 +8,9 @@
 .homes-states li.on a { font-weight: 700; }
 .homes-calc { max-width: 560px; }
 .homes-result { margin-top: 18px; max-width: 560px; }
+/* Beside the form, the result is a card like it, its heading at the top edge (UI note #127). */
+.calc-side > .homes-result { padding: 16px 18px; border-radius: 16px; border: 1px solid var(--border, #1f2d47); background: var(--bg-card, #131c2e); }
+.calc-side > .homes-result h2 { margin-top: 0; }
 .homes-table { width: 100%; border-collapse: collapse; }
 .homes-table th, .homes-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border, #1f2d47); }
 .homes-table td { text-align: right; font-variant-numeric: tabular-nums; }

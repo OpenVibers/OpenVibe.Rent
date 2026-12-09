@@ -208,9 +208,13 @@ ${near.length ? html`<section class="sc-sec" aria-labelledby="h-near"><h2 id="h-
             body: html`<h1>Is this rent fair?</h1>
 <p class="sc-lede">Put in a price from Craigslist, Zillow or anywhere else: it is compared with the middle rent for that size in the city, from the Census Bureau.</p>
 ${fromListing ? html`<p class="notice" role="status">${fromListing.read.length ? html`Read from the listing: ${fromListing.read.map((k) => ({ rent: `the rent ($${Number(v.rent).toLocaleString('en-US')})`, beds: `${Number(v.beds) === 0 ? 'a studio' : `${v.beds} bedroom${Number(v.beds) === 1 ? '' : 's'}`}`, city: `the city (${city ? `${city.name}, ${city.state}` : ''})` }[k])).join(', ')}. Check them below${fromListing.read.length < 3 ? ' and fill in the rest' : ''}.` : 'The listing\'s page did not say its rent, size and city plainly: fill them in below.'}</p>` : ''}
+<div class="calc-layout">
+<section class="fair-card fair-page calc-main">${fairForm(v)}</section>
+<div class="calc-side">
 ${result ? fairResult(city, result, Number(v.rent)) : ''}
 ${problem && !(fromListing && !v.rent) ? html`<p class="notice warn" role="status">${problem}</p>` : ''}
-<section class="fair-card fair-page">${fairForm(v)}</section>
+${!result && !problem ? html`<aside class="calc-wait"><h2>The verdict</h2><p>Put in a rent, the bedrooms and the city: the city's middle rent for that size shows here, with its margin and where your price falls.</p></aside>` : ''}
+</div></div>
 ${source()}`,
         });
     });
