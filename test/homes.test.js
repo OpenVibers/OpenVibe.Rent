@@ -86,7 +86,8 @@ const housingFetchImpl = async (url) => (new URL(String(url)).pathname.endsWith(
             assert.ok(r.text.includes('Buying a home?') && r.text.includes('OpenVibe.Homes'));
             // 12-08 walk: the browser's own history list under Where covered the price and the submit button.
             const search = await homes('/search');
-            assert.ok(/<input id="hq" name="q" type="search" autocomplete="off"/.test(search.text), 'Where has no browser history list over the form');
+            assert.ok(/<input id="hq" [^>]*autocomplete="off"/.test(search.text), 'Where has no browser history list over the form');
+            assert.ok(/<input id="hq" [^>]*data-ov-trending="off"/.test(search.text), 'nor the trending-searches list (12-09 walk): Where is a place');
             const up = await homes('/updates');
             assert.strictEqual(up.status, 200, 'the update log, as on every OpenVibe site');
             assert.ok(up.text.includes('What shipped on OpenVibe.Homes') && up.text.includes('data-ov-shipped'));
