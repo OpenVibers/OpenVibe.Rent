@@ -102,6 +102,7 @@ const housingFetchImpl = async (url) => {
             const blank = await t.get('/everywhere');
             assert.strictEqual(blank.status, 200);
             assert.ok(blank.text.includes('Search every rental site') && !blank.text.includes('noindex'));
+            assert.ok(/<input id="ew-q" name="q" type="search" autocomplete="off"/.test(blank.text), 'Where has no browser history list over the price (12-08 walk)');
         });
 
         await check('/everywhere outside the US: the worldwide sites, and no HUD link', async () => {

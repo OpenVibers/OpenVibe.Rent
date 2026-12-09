@@ -300,7 +300,7 @@ ${raw(showcase.cta({ title: 'Have something to rent out?', text: 'Post it in a m
     const OWN_KIND = { apartment: 'apartment', house: 'house', room: 'room', stay: null, commercial: 'commercial', parking: 'parking', storage: 'parking', vehicle: 'equipment' };
     const HUD_KINDS = new Set(['apartment', 'house', 'room']);
     const everywhereForm = (v = {}) => html`<form class="search-form everywhere-form" method="get" action="/everywhere" role="search">
-<div class="field"><label for="ew-q">Where</label><input id="ew-q" name="q" type="search" required maxlength="200" placeholder="A city and state, or a ZIP code" value="${v.q || ''}" autocomplete="address-level2"></div>
+<div class="field"><label for="ew-q">Where</label><input id="ew-q" name="q" type="search" autocomplete="off" required maxlength="200" placeholder="A city and state, or a ZIP code" value="${v.q || ''}" autocomplete="off"></div>
 <div class="field-row">
 <div class="field"><label for="ew-kind">Looking for</label><select id="ew-kind" name="kind">${everywhere.KINDS.map((k) => html`<option value="${k}"${k === (v.kind || 'apartment') ? raw(' selected') : ''}>${everywhere.KIND_TEXT[k]}</option>`)}</select></div>
 <div class="field"><label for="ew-max">Up to, a month</label><input id="ew-max" name="max" type="number" min="1" max="100000" step="1" inputmode="numeric" placeholder="Any price" value="${v.max || ''}"></div>
@@ -388,7 +388,7 @@ ${HUD_KINDS.has(v.kind) && (place.country_code || 'us') === 'us' ? html`<li><a h
     function housingForm({ q = '', selected = new Set() } = {}) {
         return html`<form class="search-form housing-form" method="get" action="/housing" role="search">
 <div class="field"><label for="q">Where are you?</label>
-<input id="q" name="q" type="search" value="${q}" maxlength="200" placeholder="A city, ZIP code or address in the US" autocomplete="address-level2"></div>
+<input id="q" name="q" type="search" value="${q}" maxlength="200" placeholder="A city, ZIP code or address in the US" autocomplete="off"></div>
 <fieldset class="housing-kinds"><legend>Show</legend>
 ${housingPlaces.KINDS.map((k) => html`<label class="housing-kind"><input type="checkbox" name="kind" value="${k}"${selected.has(k) ? raw(' checked') : ''}><span>${housingPlaces.KIND_TEXT[k]}</span></label>`)}
 <p class="muted small">Leave them all unticked to see everything.</p></fieldset>
