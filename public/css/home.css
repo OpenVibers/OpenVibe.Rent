@@ -6,6 +6,16 @@
 .sc-hero-aside .ovk-find { margin: 0; min-height: 52px; }
 .sc-hero-aside .ovk-find input { font-size: 1.02rem; }
 .home-doors { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+/* The front-page search (UI note #122): the button's word shows on phones, where the place takes its own row and the
+   kind and Search share the next. */
+.home-find .home-go { display: none; }
+@media (max-width: 560px) {
+    .ovk-find.home-find { flex-wrap: wrap; row-gap: 6px; border-radius: 18px; padding: 6px 6px 6px 14px; }
+    .ovk-find.home-find input { flex: 1 1 calc(100% - 40px); }
+    .ovk-find.home-find select { flex: 1 1 auto; max-width: none; min-height: 44px; }
+    .ovk-find.home-find .ovk-go { width: auto; min-width: 0; padding: 0 12px 0 16px; gap: 6px; border-radius: 999px; display: inline-flex; align-items: center; flex-direction: row-reverse; }
+    .ovk-find.home-find .home-go { display: inline; font-weight: 700; }
+}
 .home-note { margin: 10px 0 0; font-size: .84rem; line-height: 1.45; color: var(--text-muted, #7386a3); }
 
 /* Sections of rails and folds sit at the kit's rail rhythm, closer than the showcase's sections; the rail brings its heading. */

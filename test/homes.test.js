@@ -97,7 +97,7 @@ const housingFetchImpl = async (url) => (new URL(String(url)).pathname.endsWith(
             assert.ok(r.text.includes('Where homes cost least and most') && r.text.includes('Homes by state'), 'the cheapest and dearest big cities, and every state');
             // The same front-page shape as Rent's: the search first, the cities as a rail of cards with All N, the parts
             // read once folded, the site's places as a launcher.
-            assert.ok(r.text.includes('<form class="ovk-find" method="get" action="/search" role="search">'), 'the search is the kit\'s pill');
+            assert.ok(/<form class="ovk-find(?: home-find)?" method="get" action="\/search" role="search">/.test(r.text), 'the search is the kit\'s pill');
             // Bars, dearest first, as on Rent's home (2026-11-01): a rail of cards drew the same map icon for every city.
             assert.ok(/<ol class="home-bars" aria-labelledby="h-cities">/.test(r.text) && /<a class="home-more" href="\/in">All \d+ cities/.test(r.text), 'the cities are bars with All N');
             assert.ok(!/ovk-card--map/.test(r.text), 'no placeholder map cards');
