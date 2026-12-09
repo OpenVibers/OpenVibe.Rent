@@ -42,4 +42,4 @@
 .hpi-note { margin: 10px 0 0; font-size: .82rem; line-height: 1.5; color: var(--text-secondary, #96a7c2); }
 .hpi-note a { white-space: nowrap; }
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
-/* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes #274, #153, 12-09). */
+/* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes 274 and 153, 12-09). */
