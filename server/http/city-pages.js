@@ -122,10 +122,11 @@ ${source()}</section>${cpiBlock({ national, metro: null })}`,
             styles: [showcase.STYLESHEET], localStyles: STYLES,
             body: html`<h1>Renting in ${name}</h1>
 <p class="sc-lede">${list.length === 1 ? html`${list[0].name} is ${name}'s largest city` : html`${list.length} cities in ${name}, largest first`}: what rent usually costs, and a page for each with every rental site's search for it.</p>
+<p class="small muted moe-key">Each figure is the Census median gross rent; the ± beside it is its 90% margin of error. <a href="#where-from">Where the numbers come from</a></p>
 <div class="table-wrap"><table class="city-table"><caption class="sr-only">Typical rents by city in ${name}</caption>
 <thead><tr><th scope="col">City</th><th scope="col">Studio</th><th scope="col">1 bedroom</th><th scope="col">2 bedrooms</th><th scope="col">3 bedrooms</th></tr></thead>
 <tbody>${list.map((c) => html`<tr><th scope="row"><a href="${c.path}">${c.name}</a></th><td data-label="Studio">${cell(c, 'studio')}</td><td data-label="1 bedroom">${cell(c, 'b1')}</td><td data-label="2 bedrooms">${cell(c, 'b2')}</td><td data-label="3 bedrooms">${cell(c, 'b3')}</td></tr>`)}</tbody></table></div>
-${source()}
+<div id="where-from">${source()}</div>
 <p><a href="/in">Every state</a> · <a href="/fair">Check a rent</a></p>`,
         });
     });

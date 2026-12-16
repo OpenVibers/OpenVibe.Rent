@@ -90,6 +90,10 @@ const cities = require('../server/aggregate/cities');
 
     await check('a state page and /in: every city, largest first; every state', async () => {
         const st = await t.get('/in/tx');
+        // The ± is defined above the table, not after every city (UI note #1365: after 188 cities in California).
+        const key = st.text.indexOf('the ± beside it is its 90% margin of error'), table = st.text.indexOf('<table class="city-table">');
+        assert.ok(key > 0 && key < table, 'the margin key comes before the table');
+        assert.ok(st.text.includes('<div id="where-from">'), 'and links to where the numbers come from');
         assert.strictEqual(st.status, 200);
         assert.ok(st.text.indexOf('>Houston<') < st.text.indexOf('>Austin<'), 'largest first');
         const all = await t.get('/in');
