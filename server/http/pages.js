@@ -572,7 +572,9 @@ ${qs ? html`<div class="small">${raw(kit.button({ href: '/listings', label: 'Cle
 <input type="hidden" name="q" value="${filters.q || ''}"><input type="hidden" name="kind" value="${filters.kind || ''}"><input type="hidden" name="city" value="${filters.city || ''}"><input type="hidden" name="country" value="${filters.country || ''}"><input type="hidden" name="period" value="${filters.period || ''}"><input type="hidden" name="min" value="${filters.min == null ? '' : filters.min}"><input type="hidden" name="max" value="${filters.max == null ? '' : filters.max}">
 <button class="sc-btn" type="submit">Save this search</button></form>` : ''}</div>` : ''}
 <p class="listing-alert"><a class="sc-btn" href="${alertHref(filters)}">Get alerts for this search</a> <span class="small muted">OpenVibe.Watch follows <a href="${feedPath(filters)}">its feed</a> and tells you when a new listing appears.</span></p>
-${listingList(out.rows, { empty: { title: 'No listing matches those filters', text: 'Try different filters, or clear them and look again.', action: { href: '/listings', label: 'Clear the filters', icon: 'grid' } }, checks, canReport: (row) => signedIn(req) && row.owner !== requesterOf(req) && row.state === 'active' })}
+${listingList(out.rows, { empty: qs ? { title: 'No listing matches those filters', text: 'Try different filters, or clear them and look again.', action: { href: '/listings', label: 'Clear the filters', icon: 'grid' } }
+    // No filters set: the list is empty, not the filters wrong (12-16, UI note #1269).
+    : { title: 'No listings yet', text: 'Places appear here as people list them. Have a place to rent? List it.', action: { href: '/post', label: 'List a place', icon: 'plus' } }, checks, canReport: (row) => signedIn(req) && row.owner !== requesterOf(req) && row.state === 'active' })}
 ${out.next ? html`<p><a href="${more({ before: out.next })}">Older listings</a>${before ? html` · <a href="/listings${qs ? `?${qs}` : ''}">Newest first</a>` : ''}</p>` : ''}
 </section>`,
         });
