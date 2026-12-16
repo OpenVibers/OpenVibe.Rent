@@ -121,7 +121,10 @@ ${source()}</section>${cpiBlock({ national, metro: null })}`,
             jsonLd: [crumbsLd([{ label: 'OpenVibe.Rent', href: '/' }, { label: 'Rent by city', href: '/in' }, { label: name, href: `/in/${code.toLowerCase()}` }])],
             styles: [showcase.STYLESHEET], localStyles: STYLES,
             body: html`<h1>Renting in ${name}</h1>
-<p class="sc-lede">${list.length === 1 ? html`${list[0].name} is ${name}'s largest city` : html`${list.length} cities in ${name}, largest first`}: what rent usually costs, and a page for each with every rental site's search for it.</p>
+<p class="sc-lede">${list.length === 1
+    // One city reads as one (12-16, UI note #1490: Maine's page said "a page for each" beside Portland alone).
+    ? html`${list[0].name} is ${name}'s largest city: see what rent usually costs there, and every rental site's search for it.`
+    : html`${list.length} cities in ${name}, largest first: what rent usually costs, and a page for each with every rental site's search for it.`}</p>
 <p class="small muted moe-key">Each figure is the Census median gross rent; the ± beside it is its 90% margin of error. <a href="#where-from">Where the numbers come from</a></p>
 <div class="table-wrap"><table class="city-table"><caption class="sr-only">Typical rents by city in ${name}</caption>
 <thead><tr><th scope="col">City</th><th scope="col">Studio</th><th scope="col">1 bedroom</th><th scope="col">2 bedrooms</th><th scope="col">3 bedrooms</th></tr></thead>

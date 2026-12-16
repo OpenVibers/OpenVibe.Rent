@@ -96,6 +96,10 @@ const cities = require('../server/aggregate/cities');
         assert.ok(st.text.includes('<div id="where-from">'), 'and links to where the numbers come from');
         assert.strictEqual(st.status, 200);
         assert.ok(st.text.indexOf('>Houston<') < st.text.indexOf('>Austin<'), 'largest first');
+        // Several cities: "a page for each" (UI note #1490); one city reads as one, tested below with Maine.
+        assert.ok(st.text.includes('a page for each with every rental site'), 'several cities: a page for each');
+        const me = await t.get('/in/me');
+        if (me.status === 200 && /largest city/.test(me.text)) assert.ok(!me.text.includes('a page for each') && me.text.includes('see what rent usually costs there'), 'one city reads as one');
         const all = await t.get('/in');
         assert.ok(all.text.includes('href="/in/wy"') && all.text.includes('href="/in/pr"') && all.text.includes('href="/in/dc"'));
     });
