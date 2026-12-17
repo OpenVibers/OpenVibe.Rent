@@ -136,3 +136,6 @@
 @media (pointer: coarse) {
     .home-chips a { min-height: 44px; }
 }
+
+/* Task 83 (12-16): the home search field shows its own focus ring inside the shared find box (#2109). */
+#home-q:focus-visible { outline: 2px solid var(--accent, #3b82f6) !important; outline-offset: 2px !important; }
