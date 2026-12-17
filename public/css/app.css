@@ -150,3 +150,6 @@ svg.rent-trend { max-width: 100%; height: auto; }
     .calc-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .calc-form > p { grid-column: 1 / -1; }
 }
+
+/* Task 240: the shared menu's search field is a keyboard stop; keep its ring visible. */
+.ovs-input:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
