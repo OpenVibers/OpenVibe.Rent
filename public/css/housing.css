@@ -6,7 +6,7 @@
 .housing-kinds p { flex-basis: 100%; margin: 2px 0 0; }
 .housing-kind { position: relative; }
 .housing-kind input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.housing-kind span { display: inline-block; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); font-size: .9rem; background: var(--bg-secondary, #0f1729); }
+.housing-kind span { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); font-size: .9rem; background: var(--bg-secondary, #0f1729); }
 .housing-kind input:checked + span { border-color: var(--accent, #3b82f6); background: color-mix(in srgb, var(--accent, #3b82f6) 18%, var(--bg-secondary, #0f1729)); color: var(--text-primary, #e6edf7); }
 .housing-kind input:focus-visible + span { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
 .housing-where { margin-bottom: 2px; overflow-wrap: anywhere; }
