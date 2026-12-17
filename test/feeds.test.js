@@ -68,6 +68,28 @@ const atomProblems = (xml) => {
             assert.strictEqual((await t.get('/feed.atom', { headers: { 'if-none-match': atom.headers.get('etag') } })).status, 304);
         });
 
+        await check('active-state listings past their deadline never reach the feed before the sweep', async () => {
+            const now = t.ctx.s.iso();
+            const past = new Date(Date.parse(now) - 60_000).toISOString();
+            const future = new Date(Date.parse(now) + 30 * 86_400_000).toISOString();
+            const owner = `user:${kim.subject}`;
+            for (let i = 0; i < 50; i++) {
+                await t.ctx.s.db.query(
+                    `INSERT INTO rent_listings (id, owner, kind, title, description, price, currency, period, city, region, country, neighbourhood, bedrooms, available_from, contact_url, state, report_count, created_at, updated_at, expires_at)
+                     VALUES ($1, $2, 'apartment', $3, 'Live for the feed limit test.', 1000, 'EUR', 'month', 'Lisbon', '', 'PT', 'Alfama', 2, NULL, 'https://example.com/rent', 'active', 0, $4, $4, $5)`,
+                    [`rnt_A${String(i).padStart(4, '0')}`, owner, `Feed live ${i}`, now, future]);
+            }
+            await t.ctx.s.db.query(
+                `INSERT INTO rent_listings (id, owner, kind, title, description, price, currency, period, city, region, country, neighbourhood, bedrooms, available_from, contact_url, state, report_count, created_at, updated_at, expires_at)
+                 VALUES ($1, $2, 'apartment', $3, 'Past deadline but not swept yet.', 1000, 'EUR', 'month', 'Lisbon', '', 'PT', 'Alfama', 2, NULL, 'https://example.com/rent', 'active', 0, $4, $4, $5)`,
+                ['rnt_Z0000', owner, 'Expired Active Secret', now, past]);
+            const feed = await t.get('/feed.xml');
+            assert.strictEqual(feed.status, 200, feed.text);
+            assert.ok(!feed.text.includes('Expired Active Secret'), 'the newest active row past its deadline is filtered before LIMIT');
+            assert.strictEqual((feed.text.match(/<item>/g) || []).length, 50, 'the 50 newest live listings fill the feed');
+            assert.ok(feed.text.includes('Feed live 0'), 'the older live listing past the would-be limit is present');
+        });
+
         await check('head links on home and listings, and llms.txt Feeds line', async () => {
             for (const path of ['/', '/listings']) {
                 const page = await t.get(path);

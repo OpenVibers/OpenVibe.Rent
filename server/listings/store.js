@@ -22,10 +22,12 @@ const DAY_MS = 86_400_000;
 const touched = (s, id) => { if (s.search) s.search.touch(id); if (s.screen) s.screen.touch(id); };
 
 /** The WHERE clause for a filter set. `exclude` leaves one dimension out — how the kind and country facets count. */
-function buildWhere(f, { exclude = [], sinceISO = null } = {}) {
+function buildWhere(f, { exclude = [], sinceISO = null, nowISO = null } = {}) {
     const parts = ["state = 'active'"];
     const values = [];
     const p = (v) => { values.push(v); return `$${values.length}`; };
+    // The sweep runs on a timer: a listing whose 30 days are up is not shown even while its row still says active.
+    if (nowISO) parts.push(`expires_at > ${p(nowISO)}`);
     if (f.q && !exclude.includes('q')) {
         const ph = p(f.q.toLowerCase());
         parts.push(`(strpos(lower(title), ${ph}) > 0 OR strpos(lower(description), ${ph}) > 0 OR strpos(lower(city), ${ph}) > 0 OR strpos(lower(coalesce(region, '')), ${ph}) > 0 OR strpos(lower(coalesce(neighbourhood, '')), ${ph}) > 0)`);
@@ -56,7 +58,7 @@ const get = (s, id) => s.db.maybe('SELECT * FROM rent_listings WHERE id = $1', [
 
 /** Newest first, a page at a time, by cursor: the ULID's own order is the listing's order. */
 async function search(s, filters, { limit = listings.PAGE_SIZE, before = null } = {}) {
-    const w = buildWhere(filters);
+    const w = buildWhere(filters, { nowISO: s.iso() });
     const values = [...w.values];
     let sql = `SELECT * FROM rent_listings WHERE ${w.sql}`;
     if (before) { values.push(before); sql += ` AND id < $${values.length}`; }
@@ -68,14 +70,14 @@ async function search(s, filters, { limit = listings.PAGE_SIZE, before = null } 
 }
 
 const countMatching = async (s, filters, { sinceISO = null } = {}) => {
-    const w = buildWhere(filters, { sinceISO });
+    const w = buildWhere(filters, { sinceISO, nowISO: s.iso() });
     return Number(await s.db.value(`SELECT count(*) FROM rent_listings WHERE ${w.sql}`, w.values));
 };
 
 /** How many listings each kind and each country has, under the filters that are not that dimension. */
 async function facets(s, filters) {
     const group = async (column) => {
-        const w = buildWhere(filters, { exclude: [column === 'kind' ? 'kind' : 'country'] });
+        const w = buildWhere(filters, { exclude: [column === 'kind' ? 'kind' : 'country'], nowISO: s.iso() });
         const rows = await s.db.many(`SELECT ${column} AS value, count(*) AS n FROM rent_listings WHERE ${w.sql} GROUP BY ${column} ORDER BY n DESC, value ASC`, w.values);
         return rows.map((r) => ({ value: r.value, count: Number(r.n) }));
     };
