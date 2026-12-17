@@ -89,6 +89,43 @@ function createDiscoveryRoutes(ctx) {
             + `# Agent manifest: ${abs('/.well-known/agent.json')}\n`);
     });
 
+    // The newest active listings as RSS and Atom through openvibe-shared/seo.feedXml.
+    const feedUpdatedOf = (items) => items.reduce((max, it) => (it.updated && (!max || it.updated > max) ? it.updated : max), null) || siteUpdated() || '1970-01-01T00:00:00.000Z';
+    async function feedItems() {
+        const p = await store.search(s, listings.normalizeFilters({}), { limit: 50 });
+        return p.rows.map((row) => {
+            const url = abs(`/listings/${row.id}`);
+            const at = row.created_at || row.updated_at || null;
+            return {
+                title: String(row.title || 'Listing').slice(0, 160),
+                link: url,
+                guid: `urn:openvibe.rent:listing:${row.id}`,
+                description: listingText(row).replace(/\s+/g, ' ').trim().slice(0, 500),
+                ...(at ? { published: at, updated: row.updated_at || at } : {}),
+            };
+        });
+    }
+    const sendFeed = async (req, res, format) => {
+        const items = await feedItems();
+        const xml = seo.feedXml({
+            title: 'OpenVibe.Rent — newest listings',
+            link: abs('/listings'),
+            description: DESCRIPTION,
+            language: 'en',
+            publisher: { name: SITE_NAME, url: abs('/') },
+            updated: feedUpdatedOf(items),
+            selfUrl: abs(format === 'rss' ? '/feed.xml' : '/feed.atom'),
+            items,
+        }, { format });
+        const etag = `"${require('crypto').createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
+        res.type(format === 'rss' ? 'application/rss+xml' : 'application/atom+xml').set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        const inm = req.headers && req.headers['if-none-match'];
+        if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
+        return res.send(xml);
+    };
+    r.get('/feed.xml', async (req, res) => { await sendFeed(req, res, 'rss'); });
+    r.get('/feed.atom', async (req, res) => { await sendFeed(req, res, 'atom'); });
+
     r.get('/llms.txt', (_req, res) => {
         res.type('text/plain').set('Cache-Control', TEXT).send(seo.llmsTxt({
             name: SITE_NAME,
@@ -114,6 +151,7 @@ function createDiscoveryRoutes(ctx) {
                 ] },
             ],
             optional: [
+                { title: 'Feeds', url: abs('/feed.xml'), note: `RSS, and Atom at ${abs('/feed.atom')}` },
                 { title: 'Sitemap', url: abs('/sitemap.xml') },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
                 { title: 'Release metadata (JSON)', url: abs('/release.json') },
