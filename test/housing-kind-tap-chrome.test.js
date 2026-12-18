@@ -16,8 +16,9 @@ const server = http.createServer((req,res)=>{ if(req.url==='/housing.css'){res.w
  try {
   const p=await h.openPage(browser,await browser.newContext(),{width:390,height:844});
   await p.goto(`http://127.0.0.1:${server.address().port}/`,{maxMs:8000});
-  const r=await p.evaluate(`(() => { const label=document.querySelector('.housing-kind'); const input=label.querySelector('input'); const box=label.getBoundingClientRect(); const pts=[[box.left+1,box.top+1],[box.right-1,box.top+1],[box.left+1,box.bottom-1],[box.right-1,box.bottom-1],[box.left+box.width/2,box.top+box.height/2]]; return pts.map(([x,y])=>{ const hit=document.elementFromPoint(x,y); input.checked=false; hit.click(); return {x,y,checked:input.checked,hit:hit.tagName+'.'+hit.className}; }); })()`);
-  for(const x of r) assert.ok(x.checked,`${x.x},${x.y} edge tap did not select the radio (${x.hit})`);
-  console.log('housing-kind-tap-chrome: 5/5 edge and centre taps select the radio at 390x844 (label '+Math.round(r[0].x)+'..'+Math.round(r[1].x)+')');
+  const r=await p.evaluate(`(() => { const label=document.querySelector('.housing-kind'); const input=label.querySelector('input'); const box=label.getBoundingClientRect(); const pts=[[box.left+1,box.top+1],[box.right-1,box.top+1],[box.left+1,box.bottom-1],[box.right-1,box.bottom-1],[box.left+box.width/2,box.top+box.height/2]]; const area={left:box.left,right:box.right,top:box.top,bottom:box.bottom,w:box.width,h:box.height}; return { area, taps: pts.map(([x,y])=>{ const hit=document.elementFromPoint(x,y); input.checked=false; hit.click(); return {x,y,checked:input.checked,hit:hit.tagName+'.'+hit.className}; }) }; })()`);
+  assert.ok(r.area.h >= 44 && r.area.w >= 44, `the full chip label is at least 44x44 (${r.area.w}x${r.area.h})`);
+  for(const x of r.taps) assert.ok(x.checked,`${x.x},${x.y} edge tap did not select the radio (${x.hit})`);
+  console.log('housing-kind-tap-chrome: 5/5 edge and centre taps select the radio at 390x844 (label '+Math.round(r.taps[0].x)+'..'+Math.round(r.taps[1].x)+')');
  } finally { await browser.close(); server.close(); fs.rmSync(tmp,{recursive:true,force:true}); }
 })().catch(e=>{console.error(e);process.exit(1);});
