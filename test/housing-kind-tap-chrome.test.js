@@ -29,6 +29,6 @@ const server = http.createServer((req,res)=>{ if(req.url==='/housing.css'){res.w
   for(const [x,y] of JSON.parse(boxes)) await touch(x,y);
   const both=await p.evaluate("[...document.querySelectorAll('.housing-kind input')].slice(0,2).every(i=>i.checked)");
   assert.strictEqual(both,true,'two independent checkboxes stay selected after native touches');
-  console.log('housing-kind-tap-chrome: 5/5 edge and centre taps select the radio at 390x844 (label '+Math.round(r.taps[0].x)+'..'+Math.round(r.taps[1].x)+')');
+  console.log('housing-kind-tap-chrome: 5/5 edge and centre taps select the checkbox at 390x844 (label '+Math.round(r[0].x)+'..'+Math.round(r[1].x)+')');
  } finally { await browser.close(); server.close(); fs.rmSync(tmp,{recursive:true,force:true}); }
 })().catch(e=>{console.error(e);process.exit(1);});
