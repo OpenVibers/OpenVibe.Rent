@@ -113,10 +113,10 @@ function renderPage(o) {
     return shell.page({
         name: SITE_NAME,
         lang: 'en',
-        title: o.title || `${SITE_NAME}: ${TAGLINE}`,
+        title: o.title || (homes ? `${SITE_NAME}: Homes for Sale, Every Site One Search` : `${SITE_NAME}: Apartments, Houses & Rooms for Rent`),
         titleSuffix: o.title ? ` · ${SITE_NAME}` : '',
         siteName: SITE_NAME,
-        description: o.description || `${SITE_NAME} — ${TAGLINE}`,
+        description: o.description || (homes ? 'Homes for sale: search every listing site in one place, with prices from public records.' : 'Apartments, houses and rooms for rent from every rental site in one search, with typical rents by city. OpenVibe handles no payments or deposits.'),
         canonical,
         // A public page names its Markdown twin (openvibe-shared/agent-layer).
         agentLayer: hasTwin,
