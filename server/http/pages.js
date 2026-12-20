@@ -250,7 +250,7 @@ ${home.doors([{ href: '/fair', label: 'Is this rent fair?' }, { href: '/housing'
         page(req, res, {
             index: true, cache: signedIn(req) ? null : PUBLIC_CACHE,
             title: 'Every rental site in one search',
-            description: 'Search Craigslist, Facebook Marketplace, Zillow, Apartments.com, Zumper and more at once, check any rent against Census data for 885 US cities, and find HUD housing.',
+            description: 'Search Craigslist, Zillow, Apartments.com and more at once, check any rent against Census data for 885 US cities, and find HUD housing.',
             jsonLd,
             styles: [showcase.STYLESHEET, ...home.STYLES], localStyles: ['css/home.css'],
             body: raw(foldedHome(html`${raw(hero)}

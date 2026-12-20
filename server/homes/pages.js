@@ -268,7 +268,7 @@ ${out.hoa ? html`<tr><th scope="row">HOA</th><td>${money(out.hoa)}</td></tr>` : 
         base,
         sections: [
             { title: 'Start here', links: [
-                { title: 'OpenVibe.Homes', url: `${base}/` },
+                { title: 'Homes for sale on every site, one search · OpenVibe.Homes', url: `${base}/` },
                 { title: 'Search every site', url: `${base}/search` },
                 { title: 'Homes by city', url: `${base}/in`, note: `the median home value in ${cities.cities.length} US cities (Census ACS), with every for-sale site's search for each` },
                 { title: 'Property records by state', url: `${base}/records` },

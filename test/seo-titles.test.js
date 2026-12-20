@@ -9,6 +9,7 @@
 delete process.env.NODE_USE_ENV_PROXY;
 process.env.NO_PROXY = '127.0.0.1,localhost';
 const assert = require('assert');
+const { boot } = require('./helpers/boot');
 const { renderPage } = require('../server/render/layout');
 const { publicPages } = require('../server/http/discovery');
 
@@ -61,11 +62,54 @@ const page = (o) => String(renderPage({ config, index: true, viewer: { kind: 'an
         assert.ok(titleOf(html).length <= 60, 'long title within 60 chars');
     });
 
-    await check('the llms-full home title matches the served home title', async () => {
+    const RENT_SERVed_TITLE = 'Every rental site in one search · OpenVibe.Rent';
+    const RENT_SERVed_DESC = 'Search Craigslist, Zillow, Apartments.com and more at once, check any rent against Census data for 885 US cities, and find HUD housing.';
+    const HOMES_SERVed_TITLE = 'Homes for sale on every site, one search · OpenVibe.Homes';
+    const HOMES_SERVed_DESC = 'Search Zillow, Realtor.com, Redfin, Homes.com, Trulia and Craigslist at once, with HUD and bank homes, home values for 885 cities and county records.';
+    await check('both real hosts serve metadata matching discovery (HTML, OG and X)', async () => {
         const pages = await publicPages(null);
         const home = pages.find((p) => p.path === '/');
         assert.ok(home, 'home entry exists');
-        assert.strictEqual(home.title, 'OpenVibe.Rent: Apartments, Houses & Rooms for Rent');
+        assert.strictEqual(home.title, RENT_SERVed_TITLE, 'Rent llms-full home title matches the served Rent title');
+
+        const t = await boot();
+        try {
+            const r = await t.get('/');
+            assert.strictEqual(r.status, 200);
+            assert.strictEqual(titleOf(r.text), RENT_SERVed_TITLE);
+            assert.strictEqual(metaOf(r.text, 'og:title'), RENT_SERVed_TITLE);
+            assert.strictEqual(metaOf(r.text, 'twitter:title'), RENT_SERVed_TITLE);
+            assert.strictEqual(metaOf(r.text, 'description'), RENT_SERVed_DESC);
+            assert.strictEqual(metaOf(r.text, 'og:description'), RENT_SERVed_DESC);
+            assert.strictEqual(metaOf(r.text, 'twitter:description'), RENT_SERVed_DESC);
+            assert.ok(RENT_SERVed_DESC.length <= 160, 'Rent served description complete under the cap');
+            const full = await t.get('/llms-full.txt');
+            assert.ok(full.text.includes(RENT_SERVed_TITLE), 'Rent llms-full carries the served home title');
+        } finally { await t.close(); }
+
+        const th = await boot({ env: { RENT_HOMES_URL: 'https://openvibe.homes' } });
+        // fetch() drops a Host header; the Homes host needs a plain http request (same pattern as homes.test.js).
+        const homesGet = (path) => new Promise((resolve, reject) => {
+            const u = new URL(th.base + path);
+            require('http').get({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, headers: { Host: 'openvibe.homes' } }, (res) => {
+                const chunks = [];
+                res.on('data', (c) => chunks.push(c));
+                res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+            }).on('error', reject);
+        });
+        try {
+            const r = await homesGet('/');
+            assert.strictEqual(r.status, 200, `homes home ${r.status}`);
+            assert.strictEqual(titleOf(r.text), HOMES_SERVed_TITLE);
+            assert.strictEqual(metaOf(r.text, 'og:title'), HOMES_SERVed_TITLE);
+            assert.strictEqual(metaOf(r.text, 'twitter:title'), HOMES_SERVed_TITLE);
+            assert.strictEqual(metaOf(r.text, 'description'), HOMES_SERVed_DESC);
+            assert.strictEqual(metaOf(r.text, 'og:description'), HOMES_SERVed_DESC);
+            assert.strictEqual(metaOf(r.text, 'twitter:description'), HOMES_SERVed_DESC);
+            const full = await homesGet('/llms-full.txt');
+            assert.strictEqual(full.status, 200);
+            assert.ok(full.text.includes(HOMES_SERVed_TITLE), 'Homes llms-full carries the served home title');
+        } finally { await th.close(); }
     });
 
     if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
