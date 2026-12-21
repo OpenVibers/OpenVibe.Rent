@@ -11,12 +11,15 @@
  * excerpt). A listing with no usable time or title is skipped so the shared normaliseItem never gets a bad item.
  * No contact_url, owner, account, saved search, board, report or internal state ever leaves here; no actor or counts.
  *
- * Withdrawals: Network's site-feeds cannot infer removal of the last item of a type, the oldest item, an empty feed
- * or rows outside the normal missing-window path. Every item actually served is recorded in the internal
- * `rent_feed_publications` table (listing id only, never content). A later response includes
- * `withdrawn: [{ type: 'listing', id }]` for each previously-served listing that is no longer active and non-expired
- * (hidden, removed, expired or past its deadline). Still-live listings outside the page limit are never withdrawn,
- * and a restored listing returns with its original id/order.
+ * Withdrawals and restorations: Network's site-feeds cannot infer removal of the last item of a type, the oldest
+ * item, an empty feed or rows outside the normal missing-window path, nor a listing that returns behind a bounded page.
+ * Every item actually served is recorded in the internal `rent_feed_publications` table (listing id and withdrawn
+ * state only, never content). A later response includes `withdrawn: [{ type: 'listing', id }]` for each previously-
+ * served listing that is no longer active and non-expired (hidden, removed, expired or past its deadline). Still-live
+ * listings outside the page limit are never withdrawn. A withdrawn listing that becomes live again returns in `items`
+ * with its original id/time/order when inside the page (clearing the withdrawn flag), or as a full feed item in
+ * `restored` while outside the page (keeping the flag so repeated polls and ETags stay stable). Withdrawals win over
+ * items and restored items: the same listing is never sent as both public and withdrawn in one response.
  */
 const crypto = require('crypto');
 const { normaliseItem, FEED_PATH } = require('openvibe-shared/feed-source');
@@ -90,9 +93,10 @@ async function list(s, { limit = DEFAULT_LIMIT } = {}) {
 }
 
 /**
- * Current public items + explicit withdrawals for previously served listings that stopped being live/public.
- * Read, tracking and withdrawal query run in one transaction so a listing cannot be recorded after hiding without
- * appearing in withdrawals.
+ * Current public items + explicit withdrawals for previously served listings that stopped being live/public +
+ * restored listings that became live again outside the current page. Read, tracking, withdrawal and restored
+ * queries run in one transaction so a listing cannot be recorded after hiding without appearing in withdrawals.
+ * Withdrawal wins over items and restored: an overlap from a read race is removed before anything is recorded.
  */
 async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
     const n = clampLimit(limit);
@@ -100,14 +104,8 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
         throw new TypeError('serve: store db.tx and db.query are required');
     }
     return await s.db.tx(async () => {
-        const items = await list(s, { limit: n });
-        if (items.length) {
-            await s.db.query(
-                `INSERT INTO rent_feed_publications (source_id)
-                 SELECT unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`,
-                [items.map((it) => it.id)],
-            );
-        }
+        const now = s.iso();
+        const rawItems = await list(s, { limit: n });
         const rows = await s.db.many(
             `SELECT p.source_id
                FROM rent_feed_publications p
@@ -115,37 +113,68 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
                  ON l.id = p.source_id AND l.state = 'active' AND l.expires_at > $1
               WHERE l.id IS NULL
               ORDER BY p.source_id ASC`,
-            [s.iso()],
+            [now],
         );
         const withdrawn = (Array.isArray(rows) ? rows : [])
             .map((row) => ({ id: String(row.source_id), type: 'listing' }))
             .filter((row) => listings.isListingId(row.id));
-        return { items, withdrawn };
+        const withdrawnIds = new Set(withdrawn.map((row) => row.id));
+        // Withdrawal wins over items: never publish a listing in both arrays in one cacheable response.
+        const items = rawItems.filter((it) => !withdrawnIds.has(it.id));
+        const itemIds = items.map((it) => it.id);
+        if (itemIds.length) {
+            await s.db.query(
+                `INSERT INTO rent_feed_publications (source_id)
+                 SELECT unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`,
+                [itemIds],
+            );
+            await s.db.query(
+                `UPDATE rent_feed_publications
+                    SET withdrawn = false
+                  WHERE source_id = ANY($1::text[]) AND withdrawn = true`,
+                [itemIds],
+            );
+        }
+        if (withdrawn.length) {
+            await s.db.query(
+                `UPDATE rent_feed_publications
+                    SET withdrawn = true
+                  WHERE source_id = ANY($1::text[]) AND withdrawn = false`,
+                [withdrawn.map((row) => row.id)],
+            );
+        }
+        const restoredRows = await s.db.many(
+            `SELECT l.id, l.kind, l.title, l.description, l.price, l.currency, l.period, l.city, l.region, l.country,
+                    l.created_at, l.updated_at
+               FROM rent_feed_publications p
+               JOIN rent_listings l ON l.id = p.source_id
+              WHERE p.withdrawn = true
+                AND l.state = 'active' AND l.expires_at > $1
+              ORDER BY p.source_id DESC`,
+            [now],
+        );
+        const servedIds = new Set(itemIds);
+        const restored = (Array.isArray(restoredRows) ? restoredRows : [])
+            .filter((row) => !withdrawnIds.has(String(row.id)) && !servedIds.has(String(row.id)))
+            .map(itemOf)
+            .filter(Boolean);
+        return { items, withdrawn, restored };
     });
 }
 
-/** HTTP handler for GET /api/v1/feed/public: public listings + explicit withdrawals, ETag/304, CORS and 503. */
-function createRentFeedHandler({ s, origin = ORIGIN, site = SITE, siteName = SITE_NAME, log = console } = {}) {
+/** HTTP handler for GET /api/v1/feed/public: public listings + withdrawals + restorations, ETag/304, CORS and 503. */
+function createRentFeedHandler({ s, origin = ORIGIN, site = SITE, siteName = SITE_NAME, log = console, serve: serveFeed = serve } = {}) {
     if (!s || !s.db) throw new TypeError('createRentFeedHandler: store is required');
     return async function rentFeedHandler(req, res) {
         res.set({ 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
         const limit = clampLimit(req.query && req.query.limit);
         let out;
         try {
-            out = await serve(s, { limit });
+            out = await serveFeed(s, { limit });
         } catch (err) {
             if (log && log.warn) log.warn(`[feed-source] ${site}: ${err && err.message}`);
             res.set('Cache-Control', 'no-store');
             return res.status(503).send(JSON.stringify({ error: 'The list is not available right now', code: 'feed.unavailable' }));
-        }
-        const seen = new Set();
-        const items = [];
-        for (const x of Array.isArray(out.items) ? out.items : []) {
-            const it = normaliseItem(x, { origin });
-            if (!it || seen.has(`${it.type}:${it.id}`)) continue;
-            seen.add(`${it.type}:${it.id}`);
-            items.push(it);
-            if (items.length >= limit) break;
         }
         const wseen = new Set();
         const withdrawn = [];
@@ -157,7 +186,31 @@ function createRentFeedHandler({ s, origin = ORIGIN, site = SITE, siteName = SIT
             withdrawn.push({ id: key, type: 'listing' });
         }
         withdrawn.sort((a, b) => a.id.localeCompare(b.id));
-        const body = JSON.stringify({ site, site_name: clean(siteName, 40) || site, items, withdrawn });
+        const withdrawnKeys = new Set(withdrawn.map((row) => `listing:${row.id}`));
+        const seen = new Set();
+        const items = [];
+        for (const x of Array.isArray(out.items) ? out.items : []) {
+            const it = normaliseItem(x, { origin });
+            if (!it) continue;
+            const key = `${it.type}:${it.id}`;
+            if (withdrawnKeys.has(key) || seen.has(key)) continue;
+            seen.add(key);
+            items.push(it);
+            if (items.length >= limit) break;
+        }
+        const itemKeys = new Set(items.map((it) => `${it.type}:${it.id}`));
+        const rseen = new Set();
+        const restored = [];
+        for (const x of Array.isArray(out.restored) ? out.restored : []) {
+            const it = normaliseItem(x, { origin });
+            if (!it) continue;
+            const key = `${it.type}:${it.id}`;
+            if (withdrawnKeys.has(key) || itemKeys.has(key) || rseen.has(key)) continue;
+            rseen.add(key);
+            restored.push(it);
+        }
+        restored.sort((a, b) => b.id.localeCompare(a.id));
+        const body = JSON.stringify({ site, site_name: clean(siteName, 40) || site, items, withdrawn, restored });
         const tag = `"${crypto.createHash('sha1').update(body).digest('base64url').slice(0, 27)}"`;
         res.set({ 'Cache-Control': 'public, max-age=60', ETag: tag });
         const inm = String((req.get && req.get('if-none-match')) || '').replace(/^W\//, '');

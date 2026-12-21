@@ -1,13 +1,16 @@
 'use strict';
 /**
- * Explicit feed withdrawals (Rent#509 FIX): a listing previously served by GET /api/v1/feed/public that becomes
- * hidden, removed, expired or past its deadline is returned in `withdrawn` so Network removes the stale public
- * copy — including the last item of a type, oldest item, empty feed, past the limit window and after 304 refreshes.
- * Live listings outside the page limit stay; a restored listing returns at its original id/feed position.
+ * Explicit feed withdrawals and restorations (Rent#509 FIX): a listing previously served by GET /api/v1/feed/public
+ * that becomes hidden, removed, expired or past its deadline is returned in `withdrawn` so Network removes the stale
+ * public copy — including the last item of a type, oldest item, empty feed, past the limit window and after 304
+ * refreshes. Live listings outside the page limit stay; a restored or renewed listing returns inside the page at its
+ * original id/time/position, or outside the page in `restored` with its original timestamp until it enters `items`.
+ * Withdrawal always wins over items and restored on a read race, and only served items are recorded.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
 const { SAME, post } = require('./helpers/rent');
+const feedSource = require('../server/feed-source');
 
 (async () => {
     const t = await boot();
@@ -26,6 +29,7 @@ const { SAME, post } = require('./helpers/rent');
         const r = await t.get(`/api/v1/feed/public?limit=${limit}`, { headers });
         return r;
     };
+    const flagOf = async (id) => (await t.ctx.s.db.many('SELECT withdrawn FROM rent_feed_publications WHERE source_id = $1', [id]))[0];
 
     try {
         await check('hidden, removed, expired and past-deadline withdrawals around live survivors, ending empty', async () => {
@@ -39,6 +43,7 @@ const { SAME, post } = require('./helpers/rent');
             assert.strictEqual(r.status, 200, r.text);
             assert.deepStrictEqual(r.json().items.map((i) => i.id), [live.id, removed.id, expired.id, hidden.id, oldest.id]);
             assert.deepStrictEqual(r.json().withdrawn, []);
+            assert.deepStrictEqual(r.json().restored, []);
 
             // Hide the oldest (at the oldest edge), expire one by state, remove one; keep one live survivor.
             await t.ctx.s.db.query("UPDATE rent_listings SET state = 'hidden' WHERE id = $1", [oldest.id]);
@@ -50,9 +55,11 @@ const { SAME, post } = require('./helpers/rent');
             assert.deepStrictEqual(r.json().withdrawn, [
                 { id: oldest.id, type: 'listing' }, { id: expired.id, type: 'listing' }, { id: removed.id, type: 'listing' },
             ], 'withdrawals cover hidden/oldest, removed and expired rows for both owners');
+            assert.deepStrictEqual(r.json().restored, []);
             for (const gone of [oldest, expired, removed]) {
                 assert.ok(!r.text.includes(gone.title), `${gone.title} must not leak from items or withdrawn`);
             }
+            for (const gone of [oldest, expired, removed]) assert.strictEqual((await flagOf(gone.id)).withdrawn, true, `${gone.id} marked withdrawn`);
 
             // Expire the survivor by its deadline, hide the other: the feed empties and both are explicitly withdrawn.
             const past = new Date(Date.parse(t.ctx.s.iso()) - 3600_000).toISOString();
@@ -60,6 +67,7 @@ const { SAME, post } = require('./helpers/rent');
             await t.ctx.s.db.query("UPDATE rent_listings SET state = 'hidden' WHERE id = $1", [hidden.id]);
             r = await feed(50);
             assert.deepStrictEqual(r.json().items, []);
+            assert.deepStrictEqual(r.json().restored, []);
             assert.deepStrictEqual(r.json().withdrawn.map((w) => w.id), [oldest.id, hidden.id, expired.id, removed.id, live.id].sort());
             assert.ok(r.json().withdrawn.every((w) => w.type === 'listing'));
         });
@@ -71,6 +79,7 @@ const { SAME, post } = require('./helpers/rent');
             let r = await feed(50);
             assert.deepStrictEqual(r.json().items.map((i) => i.id), [middle.id, older.id]);
             assert.deepStrictEqual(r.json().withdrawn, []);
+            assert.deepStrictEqual(r.json().restored, []);
             const etag = r.headers.get('etag');
 
             // Hide the older listing: old ETag is invalidated (200 with withdrawal), new ETag answers 304.
@@ -79,6 +88,7 @@ const { SAME, post } = require('./helpers/rent');
             assert.strictEqual(changed.status, 200, changed.text);
             assert.deepStrictEqual(changed.json().items.map((i) => i.id), [middle.id]);
             assert.deepStrictEqual(changed.json().withdrawn, [{ id: older.id, type: 'listing' }]);
+            assert.deepStrictEqual(changed.json().restored, []);
             const newEtag = changed.headers.get('etag');
             assert.notStrictEqual(newEtag, etag);
             assert.strictEqual((await feed(50, { 'If-None-Match': newEtag })).status, 304);
@@ -88,6 +98,7 @@ const { SAME, post } = require('./helpers/rent');
             const page = await feed(2);
             assert.deepStrictEqual(page.json().items.map((i) => i.id), [newer.id, middle.id]);
             assert.deepStrictEqual(page.json().withdrawn, [{ id: older.id, type: 'listing' }], 'hidden old row still withdrawn; live history not added');
+            assert.deepStrictEqual(page.json().restored, []);
             // Hide the middle listing too (now beyond the limit=2 page): still explicitly withdrawn via its binding.
             await t.ctx.s.db.query("UPDATE rent_listings SET state = 'removed' WHERE id = $1", [middle.id]);
             const page2 = await feed(2);
@@ -95,13 +106,204 @@ const { SAME, post } = require('./helpers/rent');
             assert.deepStrictEqual(page2.json().withdrawn, [
                 { id: older.id, type: 'listing' }, { id: middle.id, type: 'listing' },
             ]);
+            assert.deepStrictEqual(page2.json().restored, []);
 
             // Restore the older hidden listing: it returns live in its original older id/feed order and leaves withdrawn.
             await t.ctx.s.db.query("UPDATE rent_listings SET state = 'active' WHERE id = $1", [older.id]);
             const restored = await feed(50);
             assert.deepStrictEqual(restored.json().items.map((i) => i.id), [newer.id, middle.id].filter((id) => id !== middle.id).concat([older.id]));
             assert.deepStrictEqual(restored.json().withdrawn, [{ id: middle.id, type: 'listing' }]);
+            assert.deepStrictEqual(restored.json().restored, [], 'a restored listing inside the page is served in items only');
+            assert.strictEqual((await flagOf(older.id)).withdrawn, false, 'serving it in items clears the withdrawn flag');
             assert.ok(restored.json().items.every((i) => !i.title.includes('contact-marker.invalid')));
+        });
+
+        await check('restored/renewed listings outside the page keep original timestamp and stable ETag, then move into items', async () => {
+            await reset();
+            const oldest = await make(kim, { title: 'Restored oldest outside window', kind: 'apartment', city: 'Lisbon', country: 'PT' });
+            const middle = await make(kim, { title: 'Renewed middle outside window', kind: 'room', city: 'Porto', country: 'PT' });
+            const newest = await make(lee, { title: 'Newest live page edge', kind: 'house', city: 'Berlin', country: 'DE' });
+            // Give every row a known original creation instant that itemOf uses for at.
+            const at = {
+                [oldest.id]: '2026-01-01T01:00:00.000Z',
+                [middle.id]: '2026-01-01T02:00:00.000Z',
+                [newest.id]: '2026-01-01T03:00:00.000Z',
+            };
+            for (const id of [oldest.id, middle.id, newest.id]) {
+                await t.ctx.s.db.query('UPDATE rent_listings SET created_at = $2, updated_at = $2 WHERE id = $1', [id, at[id]]);
+            }
+            let r = await feed(50);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest.id, middle.id, oldest.id]);
+            const original = new Map(r.json().items.map((i) => [i.id, i]));
+            assert.strictEqual(original.get(oldest.id).at, at[oldest.id]);
+            assert.deepStrictEqual(r.json().restored, []);
+
+            // Hide the oldest, then restore it: it was withdrawn and is live again outside the limit=1/2 window.
+            await t.ctx.s.db.query("UPDATE rent_listings SET state = 'hidden' WHERE id = $1", [oldest.id]);
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest.id, middle.id]);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: oldest.id, type: 'listing' }]);
+            assert.deepStrictEqual(r.json().restored, []);
+            await t.ctx.s.db.query("UPDATE rent_listings SET state = 'active' WHERE id = $1", [oldest.id]);
+
+            const one = await feed(1);
+            assert.strictEqual(one.status, 200, one.text);
+            assert.deepStrictEqual(one.json().items.map((i) => i.id), [newest.id]);
+            assert.deepStrictEqual(one.json().withdrawn, []);
+            assert.deepStrictEqual(one.json().restored, [original.get(oldest.id)], 'restored outside the page at its original feed item/timestamp');
+            assert.ok(!one.json().restored.some((i) => i.id === middle.id), 'never-withdrawn active history is not restored');
+            assert.strictEqual((await flagOf(oldest.id)).withdrawn, true, 'flag stays while the restored listing is outside the page');
+            const oneEtag = one.headers.get('etag');
+            const oneAgain = await feed(1);
+            assert.strictEqual(oneAgain.headers.get('etag'), oneEtag, 'restored response ETag is stable between polls');
+            assert.strictEqual((await feed(1, { 'If-None-Match': oneEtag })).status, 304);
+
+            const two = await feed(2);
+            assert.deepStrictEqual(two.json().items.map((i) => i.id), [newest.id, middle.id]);
+            assert.deepStrictEqual(two.json().withdrawn, []);
+            assert.deepStrictEqual(two.json().restored, [original.get(oldest.id)]);
+
+            // Widening the page moves it into items at its original timestamp/position and clears the flag.
+            const wide = await feed(50);
+            assert.deepStrictEqual(wide.json().items, [original.get(newest.id), original.get(middle.id), original.get(oldest.id)]);
+            assert.deepStrictEqual(wide.json().withdrawn, []);
+            assert.deepStrictEqual(wide.json().restored, []);
+            assert.strictEqual((await flagOf(oldest.id)).withdrawn, false);
+
+            // Narrowing again keeps still-active history quiet: neither withdrawn nor restored.
+            const narrow = await feed(2);
+            assert.deepStrictEqual(narrow.json().items.map((i) => i.id), [newest.id, middle.id]);
+            assert.deepStrictEqual(narrow.json().withdrawn, []);
+            assert.deepStrictEqual(narrow.json().restored, []);
+
+            // Expire the middle listing (sweep shape), withdraw it, renew it through the owner API: it returns
+            // outside the page in restored with its original timestamp, then in items when the page widens.
+            const past = new Date(Date.parse(t.ctx.s.iso()) - 3600_000).toISOString();
+            await t.ctx.s.db.query("UPDATE rent_listings SET state = 'expired', expires_at = $2 WHERE id = $1", [middle.id, past]);
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest.id, oldest.id]);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: middle.id, type: 'listing' }]);
+            assert.deepStrictEqual(r.json().restored, []);
+            const renewed = await t.get(`/api/v1/listings/${middle.id}/renew`, { method: 'POST', as: kim, headers: SAME });
+            assert.strictEqual(renewed.status, 200, renewed.text);
+            const afterRenew = await feed(1);
+            assert.deepStrictEqual(afterRenew.json().items.map((i) => i.id), [newest.id]);
+            assert.deepStrictEqual(afterRenew.json().withdrawn, []);
+            assert.deepStrictEqual(afterRenew.json().restored, [original.get(middle.id)], 'renewed outside the page keeps original at');
+            const renewEtag = afterRenew.headers.get('etag');
+            assert.strictEqual((await feed(1, { 'If-None-Match': renewEtag })).status, 304);
+            const renewedWide = await feed(50);
+            assert.deepStrictEqual(renewedWide.json().items, [original.get(newest.id), original.get(middle.id), original.get(oldest.id)]);
+            assert.deepStrictEqual(renewedWide.json().withdrawn, []);
+            assert.deepStrictEqual(renewedWide.json().restored, []);
+            assert.strictEqual((await flagOf(middle.id)).withdrawn, false);
+        });
+
+        await check('withdrawal wins over items and restored in serve, recording only served items', async () => {
+            const idA = `rnt_${'0'.repeat(25)}1`;
+            const idB = `rnt_${'0'.repeat(25)}2`;
+            const idC = `rnt_${'0'.repeat(25)}3`;
+            const rowOf = (id, title) => ({
+                id, kind: 'apartment', title, description: `${title} secret description`,
+                price: 1234, currency: 'EUR', period: 'month', city: 'Lisbon', region: '', country: 'PT',
+                created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z',
+            });
+            const rowA = rowOf(idA, 'Race secret title A');
+            const rowB = rowOf(idB, 'Race public title B');
+            const rowC = rowOf(idC, 'Race secret restored C');
+            const calls = [];
+            const fakeS = {
+                iso: () => '2026-02-01T00:00:00.000Z',
+                db: {
+                    tx: async (fn) => await fn(),
+                    many: async (sql, values) => {
+                        calls.push({ kind: 'many', sql, values });
+                        if (/FROM rent_listings\s+WHERE state = 'active'/.test(sql)) return [rowA, rowB];
+                        if (/LEFT JOIN rent_listings l/.test(sql)) return [{ source_id: idA }, { source_id: 'not-a-listing-id' }];
+                        if (/JOIN rent_listings l ON l.id = p.source_id/.test(sql)) return [rowA, rowC];
+                        return [];
+                    },
+                    query: async (sql, values) => {
+                        calls.push({ kind: 'query', sql, values });
+                        return { rows: [], rowCount: 0 };
+                    },
+                },
+            };
+            const out = await feedSource.serve(fakeS, { limit: 50 });
+            assert.deepStrictEqual(out.items.map((i) => i.id), [idB], 'the listing also in withdrawn is omitted from items');
+            assert.deepStrictEqual(out.withdrawn, [{ id: idA, type: 'listing' }]);
+            assert.deepStrictEqual(out.restored.map((i) => i.id), [idC], 'restored overlapping withdrawn or items is omitted; clean restore stays');
+            assert.ok(!out.restored.some((i) => i.id === idA), 'withdrawal wins over restored');
+            const inserted = calls.find((c) => c.kind === 'query' && /INSERT INTO rent_feed_publications/.test(c.sql));
+            assert.deepStrictEqual(inserted.values[0], [idB], 'only final served items are recorded');
+            const cleared = calls.find((c) => c.kind === 'query' && /SET withdrawn = false/.test(c.sql));
+            assert.deepStrictEqual(cleared.values[0], [idB], 'only final served items clear the withdrawn flag');
+            const marked = calls.find((c) => c.kind === 'query' && /SET withdrawn = true/.test(c.sql));
+            assert.deepStrictEqual(marked.values[0], [idA], 'validated withdrawn ids are marked, never invalid ids');
+        });
+
+        await check('HTTP handler defensively filters normalized items and restored by validated withdrawals before ETag', async () => {
+            const idA = `rnt_${'0'.repeat(24)}A1`;
+            const idB = `rnt_${'0'.repeat(24)}B1`;
+            const idC = `rnt_${'0'.repeat(24)}C1`;
+            const idD = `rnt_${'0'.repeat(24)}D1`;
+            const rowOf = (id, title, over = {}) => ({
+                id, kind: 'room', title, description: `${title} description`,
+                price: 987, currency: 'EUR', period: 'month', city: 'Lisbon', region: '', country: 'PT',
+                created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z',
+                ...over,
+            });
+            const itemA = feedSource.itemOf(rowOf(idA, 'Leak secret title A', { description: 'Leak secret description A', city: 'LeakCityA', price: 4321 }));
+            const itemB = feedSource.itemOf(rowOf(idB, 'Public title B'));
+            const itemC = feedSource.itemOf(rowOf(idC, 'Leak secret title C', { description: 'Leak secret description C', city: 'LeakCityC', price: 8765 }));
+            const itemD = feedSource.itemOf(rowOf(idD, 'Restored public title D'));
+            const fixed = { db: {}, iso: () => '2026-02-01T00:00:00.000Z' };
+            const handler = feedSource.createRentFeedHandler({
+                s: fixed,
+                serve: async () => ({
+                    items: [itemA, itemB, itemC],
+                    withdrawn: [
+                        { id: idA, type: 'listing' },
+                        { id: idC, type: 'listing' },
+                        { id: idA, type: 'listing' },
+                        { id: 'not-a-listing-id', type: 'listing' },
+                        { id: idB, type: 'post' },
+                    ],
+                    restored: [itemA, itemC, itemD],
+                }),
+            });
+            const call = async (headers = {}) => {
+                const res = {
+                    headers: {}, statusCode: 200, body: '', ended: false,
+                    set(k, v) { if (typeof k === 'object') Object.assign(this.headers, k); else this.headers[k] = v; return this; },
+                    status(n) { this.statusCode = n; return this; },
+                    send(b) { this.body = b; return this; },
+                    end() { this.ended = true; return this; },
+                };
+                await handler({ query: { limit: '50' }, get: (name) => headers[name] || '' }, res);
+                return res;
+            };
+            const first = await call();
+            assert.strictEqual(first.statusCode, 200);
+            const body = JSON.parse(first.body);
+            assert.deepStrictEqual(body.items.map((i) => i.id), [idB], 'validated withdrawn listing removed from items; invalid withdrawn type does not hide B');
+            assert.deepStrictEqual(body.withdrawn, [
+                { id: idA, type: 'listing' }, { id: idC, type: 'listing' },
+            ], 'withdrawn is validated, deduped and sorted');
+            assert.deepStrictEqual(body.restored.map((i) => i.id), [idD], 'restored overlapping withdrawals or items is removed');
+            for (const secret of [
+                'Leak secret title A', 'Leak secret title C', 'Leak secret description A', 'Leak secret description C',
+                'LeakCityA', 'LeakCityC', '4,321 EUR', '8,765 EUR',
+            ]) {
+                assert.ok(!first.body.includes(secret), `${secret} must not leak into the cached body`);
+            }
+            const etag = first.headers.ETag;
+            assert.ok(etag, 'ETag set from the filtered body');
+            const cached = await call({ 'if-none-match': etag });
+            assert.strictEqual(cached.statusCode, 304);
+            assert.strictEqual(cached.body, '');
+            assert.strictEqual(cached.ended, true);
         });
     } finally {
         await t.close();
