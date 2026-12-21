@@ -47,17 +47,30 @@ function stripMarkup(value) {
 /** Plain text: no markup, control characters or runs of spaces, bounded to max. */
 const clean = (value, max) => stripMarkup(value).replace(CONTROL, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim();
 
-/** Description as plain words: markdown images become their alt text, links their label, never a media URL. */
+/** Plain words: markdown images become their alt text, links their label, never a media URL. */
+function stripInlineMarkdown(value) {
+    let s = String(value == null ? '' : value);
+    for (let i = 0; i < 6; i++) {
+        const next = s
+            .replace(/!\[([^\]]*)\]\([^)]*\)/g, ' $1 ')
+            .replace(/\[([^\]]*)\]\([^)]*\)/g, ' $1 ');
+        if (next === s) break;
+        s = next;
+    }
+    // Unmatched/obfuscated image or link markers never leave markdown syntax behind for a downstream reader.
+    return s.replace(/!\[/g, ' ').replace(/\]\(/g, ' ');
+}
+
+/** Description, city and region as plain words: markdown images become their alt text, links their label, never a URL. */
 function plainDescription(value, max) {
-    return String(value == null ? '' : value)
+    return stripInlineMarkdown(String(value == null ? '' : value)
         .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
         .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
-        .replace(/!\[([^\]]*)\]\(\s*[^)\s]+(?:\s+"[^"]*")?\s*\)/gi, ' $1 ')
-        .replace(/\[([^\]]*)\]\(\s*[^)\s]+(?:\s+"[^"]*")?\s*\)/g, ' $1 ')
         .replace(/<[^>]*>/g, ' ')
-        .replace(/[<>]/g, ' ')
+        .replace(/[<>]/g, ' '))
         .replace(CONTROL, ' ')
         .replace(/\s+/g, ' ')
+        .replace(/\s+([,.;:!?])/g, '$1')
         .trim()
         .slice(0, max)
         .trim();
@@ -87,7 +100,7 @@ function itemOf(row) {
     if (!at) return null;
     const kind = clean(listings.KIND_TEXT[row.kind] || row.kind, 80);
     const price = clean(listings.priceText(row), 120);
-    const place = clean([row.city, row.region, row.country].filter(Boolean).join(', '), 160);
+    const place = plainDescription([row.city, row.region, row.country].filter(Boolean).join(', '), 160);
     const excerpt = plainDescription(row.description, 300);
     const text = [kind, price, place, excerpt].filter(Boolean).join(' · ').slice(0, 500).trim();
     const item = {

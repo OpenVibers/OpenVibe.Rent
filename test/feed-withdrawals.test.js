@@ -203,7 +203,7 @@ const feedSource = require('../server/feed-source');
             assert.deepStrictEqual(afterWideNarrow.json().restored, [original.get(middle.id), original.get(oldest.id)], 'narrow poll still receives both restorations after a wide GET');
         });
 
-        await check('an active listing edited below the page limit carries current fields at its original position; descriptions stay plain', async () => {
+        await check('an active listing edited below the page limit carries current fields at its original position; description, city and region stay plain', async () => {
             await reset();
             const oldest = await make(kim, { title: 'Older title', description: 'Old plain description', price: 1000 });
             const middle = await make(kim, { title: 'Middle listing', description: 'Middle description', price: 1500 });
@@ -225,11 +225,12 @@ const feedSource = require('../server/feed-source');
             assert.ok(narrowBefore.json().restored[0].text.includes('1,000 EUR a month'));
             const oldEtag = narrowBefore.headers.get('etag');
 
-            // Edit the active listing outside the 2-item page; its description includes markdown media that must be
-            // rendered as plain words, never a thumbnail or URL.
+            // Edit the active listing outside the 2-item page; its description, city and region include markdown
+            // media that must be rendered as plain words, never a thumbnail or URL.
             await t.ctx.s.db.query(
-                "UPDATE rent_listings SET title = 'Edited title', price = 1750, description = $2, updated_at = $3 WHERE id = $1",
-                [oldest.id, 'New plain ![photo](https://evil.example/x.png) [site](https://evil.example/page) text.', '2026-03-02T00:00:00.000Z'],
+                "UPDATE rent_listings SET title = 'Edited title', price = 1750, description = $2, city = $4, region = $5, updated_at = $3 WHERE id = $1",
+                [oldest.id, 'New plain ![photo](https://evil.example/x.png) [site](https://evil.example/page) text.', '2026-03-02T00:00:00.000Z',
+                    'Lisbon ![city](https://evil.example/city.png)', 'Lisboa [region](https://evil.example/region)'],
             );
             const editedNarrow = await feed(2, { 'If-None-Match': oldEtag });
             assert.strictEqual(editedNarrow.status, 200, 'an edit below the page limit invalidates the old ETag, never 304');
@@ -240,7 +241,8 @@ const feedSource = require('../server/feed-source');
             assert.strictEqual(edited.at, at[oldest.id], 'the edited listing keeps its original publication position');
             assert.ok(edited.text.includes('1,750 EUR a month'), edited.text);
             assert.ok(edited.text.includes('New plain photo site text.'), edited.text);
-            assert.ok(!edited.text.includes('evil.example') && !edited.text.includes('!['), 'markdown media URLs never survive in the plain description');
+            assert.ok(edited.text.includes('Lisbon city, Lisboa region, PT'), edited.text);
+            assert.ok(!edited.text.includes('evil.example') && !edited.text.includes('!['), 'markdown media URLs never survive in the plain description, city or region');
             assert.ok(!('picture' in edited), 'no implicit media is supplied for the listing');
             const editedEtag = editedNarrow.headers.get('etag');
             assert.strictEqual((await feed(2, { 'If-None-Match': editedEtag })).status, 304);
@@ -250,6 +252,9 @@ const feedSource = require('../server/feed-source');
             const wideItem = wide.json().items.find((i) => i.id === oldest.id);
             assert.strictEqual(wideItem.title, 'Edited title');
             assert.ok(wideItem.text.includes('1,750 EUR a month'));
+            assert.ok(wideItem.text.includes('Lisbon city, Lisboa region, PT'), wideItem.text);
+            assert.ok(!wideItem.text.includes('evil.example') && !wideItem.text.includes('!['), 'markdown media URLs never survive in the current card text');
+            assert.ok(!('picture' in wideItem), 'no implicit media is supplied for the current card');
             assert.strictEqual(wideItem.at, at[oldest.id]);
             assert.deepStrictEqual(wide.json().restored, []);
             const afterWide = await feed(2);
