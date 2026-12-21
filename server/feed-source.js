@@ -10,7 +10,16 @@
  * canonical listing page URL, title, and a short plain-text line (kind, price, city/region/country and a description
  * excerpt). A listing with no usable time or title is skipped so the shared normaliseItem never gets a bad item.
  * No contact_url, owner, account, saved search, board, report or internal state ever leaves here; no actor or counts.
+ *
+ * Withdrawals: Network's site-feeds cannot infer removal of the last item of a type, the oldest item, an empty feed
+ * or rows outside the normal missing-window path. Every item actually served is recorded in the internal
+ * `rent_feed_publications` table (listing id only, never content). A later response includes
+ * `withdrawn: [{ type: 'listing', id }]` for each previously-served listing that is no longer active and non-expired
+ * (hidden, removed, expired or past its deadline). Still-live listings outside the page limit are never withdrawn,
+ * and a restored listing returns with its original id/order.
  */
+const crypto = require('crypto');
+const { normaliseItem, FEED_PATH } = require('openvibe-shared/feed-source');
 const store = require('./listings/store');
 const listings = require('./listings/listings');
 
@@ -44,6 +53,11 @@ function isoOf(value) {
     return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
 
+function clampLimit(value) {
+    const asked = Number.parseInt(value, 10);
+    return Number.isFinite(asked) ? Math.min(MAX_LIMIT, Math.max(1, asked)) : DEFAULT_LIMIT;
+}
+
 /** One rent_listings row → one feed item, or null when it has no usable id, title or time. */
 function itemOf(row) {
     if (!row || !listings.isListingId(row.id)) return null;
@@ -70,10 +84,86 @@ function itemOf(row) {
 
 /** The newest live public listings, bounded to 1..100. */
 async function list(s, { limit = DEFAULT_LIMIT } = {}) {
-    const asked = Number.parseInt(limit, 10);
-    const n = Number.isFinite(asked) ? Math.min(MAX_LIMIT, Math.max(1, asked)) : DEFAULT_LIMIT;
+    const n = clampLimit(limit);
     const rows = await store.listFeed(s, n);
     return (Array.isArray(rows) ? rows : []).map(itemOf).filter(Boolean);
 }
 
-module.exports = { list, itemOf, SITE, SITE_NAME, ORIGIN };
+/**
+ * Current public items + explicit withdrawals for previously served listings that stopped being live/public.
+ * Read, tracking and withdrawal query run in one transaction so a listing cannot be recorded after hiding without
+ * appearing in withdrawals.
+ */
+async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
+    const n = clampLimit(limit);
+    if (!s || !s.db || typeof s.db.tx !== 'function' || typeof s.db.query !== 'function') {
+        throw new TypeError('serve: store db.tx and db.query are required');
+    }
+    return await s.db.tx(async () => {
+        const items = await list(s, { limit: n });
+        if (items.length) {
+            await s.db.query(
+                `INSERT INTO rent_feed_publications (source_id)
+                 SELECT unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`,
+                [items.map((it) => it.id)],
+            );
+        }
+        const rows = await s.db.many(
+            `SELECT p.source_id
+               FROM rent_feed_publications p
+               LEFT JOIN rent_listings l
+                 ON l.id = p.source_id AND l.state = 'active' AND l.expires_at > $1
+              WHERE l.id IS NULL
+              ORDER BY p.source_id ASC`,
+            [s.iso()],
+        );
+        const withdrawn = (Array.isArray(rows) ? rows : [])
+            .map((row) => ({ id: String(row.source_id), type: 'listing' }))
+            .filter((row) => listings.isListingId(row.id));
+        return { items, withdrawn };
+    });
+}
+
+/** HTTP handler for GET /api/v1/feed/public: public listings + explicit withdrawals, ETag/304, CORS and 503. */
+function createRentFeedHandler({ s, origin = ORIGIN, site = SITE, siteName = SITE_NAME, log = console } = {}) {
+    if (!s || !s.db) throw new TypeError('createRentFeedHandler: store is required');
+    return async function rentFeedHandler(req, res) {
+        res.set({ 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+        const limit = clampLimit(req.query && req.query.limit);
+        let out;
+        try {
+            out = await serve(s, { limit });
+        } catch (err) {
+            if (log && log.warn) log.warn(`[feed-source] ${site}: ${err && err.message}`);
+            res.set('Cache-Control', 'no-store');
+            return res.status(503).send(JSON.stringify({ error: 'The list is not available right now', code: 'feed.unavailable' }));
+        }
+        const seen = new Set();
+        const items = [];
+        for (const x of Array.isArray(out.items) ? out.items : []) {
+            const it = normaliseItem(x, { origin });
+            if (!it || seen.has(`${it.type}:${it.id}`)) continue;
+            seen.add(`${it.type}:${it.id}`);
+            items.push(it);
+            if (items.length >= limit) break;
+        }
+        const wseen = new Set();
+        const withdrawn = [];
+        for (const w of Array.isArray(out.withdrawn) ? out.withdrawn : []) {
+            if (!w || !listings.isListingId(String(w.id || '')) || w.type !== 'listing') continue;
+            const key = String(w.id);
+            if (wseen.has(key)) continue;
+            wseen.add(key);
+            withdrawn.push({ id: key, type: 'listing' });
+        }
+        withdrawn.sort((a, b) => a.id.localeCompare(b.id));
+        const body = JSON.stringify({ site, site_name: clean(siteName, 40) || site, items, withdrawn });
+        const tag = `"${crypto.createHash('sha1').update(body).digest('base64url').slice(0, 27)}"`;
+        res.set({ 'Cache-Control': 'public, max-age=60', ETag: tag });
+        const inm = String((req.get && req.get('if-none-match')) || '').replace(/^W\//, '');
+        if (inm && inm === tag) return res.status(304).end();
+        return res.status(200).send(`${body.slice(0, -1)},"generated_at":"${s.iso()}"}`);
+    };
+}
+
+module.exports = { list, serve, itemOf, createRentFeedHandler, SITE, SITE_NAME, ORIGIN, FEED_PATH };

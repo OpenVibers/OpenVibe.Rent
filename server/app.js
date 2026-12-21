@@ -22,7 +22,7 @@ const contracts = require('openvibe-contracts');
 const { createAiClient } = require('openvibe-publishing/ai');
 const { createScreen } = require('./listings/screen');
 const cache = require('openvibe-shared/cache-policy');
-const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
+const { FEED_PATH } = require('openvibe-shared/feed-source');
 const rentFeed = require('./feed-source');
 
 const { createSearchIndex } = require('./search-index');
@@ -171,11 +171,7 @@ async function createApp(opts = {}) {
     // ── Public feed source (openvibe-shared/feed-source; plan 10c) ──
     // Network's site-feeds polls GET /api/v1/feed/public with no sign-in; mounted before SSO and the API rate limit,
     // and the handler answers its own CORS, Cache-Control, ETag/304 and 503 feed.unavailable.
-    app.get(FEED_PATH, createFeedSource({
-        site: rentFeed.SITE, siteName: rentFeed.SITE_NAME, origin: rentFeed.ORIGIN,
-        list: ({ limit }) => rentFeed.list(s, { limit }),
-        log,
-    }));
+    app.get(FEED_PATH, rentFeed.createRentFeedHandler({ s, log }));
 
     // ── Who is asking (verified offline; refreshed when expired) ──
     app.use(sso.middleware());
