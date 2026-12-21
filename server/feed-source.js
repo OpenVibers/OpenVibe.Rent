@@ -17,9 +17,10 @@
  * state only, never content). A later response includes `withdrawn: [{ type: 'listing', id }]` for each previously-
  * served listing that is no longer active and non-expired (hidden, removed, expired or past its deadline). Still-live
  * listings outside the page limit are never withdrawn. A withdrawn listing that becomes live again returns in `items`
- * with its original id/time/order when inside the page (clearing the withdrawn flag), or as a full feed item in
- * `restored` while outside the page (keeping the flag so repeated polls and ETags stay stable). Withdrawals win over
- * items and restored items: the same listing is never sent as both public and withdrawn in one response.
+ * with its original id/time/order when inside the page, or as a full feed item in `restored` while outside the page;
+ * the withdrawn flag is never cleared by another reader's GET, so a wider page (e.g. limit=100) cannot consume a
+ * renewal/restoration before Network's 50-item poll sees it. Withdrawals win over items and restored items and are
+ * rechecked after all reads: the same listing is never sent as public and withdrawn in one cacheable response.
  */
 const crypto = require('crypto');
 const { normaliseItem, FEED_PATH } = require('openvibe-shared/feed-source');
@@ -106,43 +107,18 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
     return await s.db.tx(async () => {
         const now = s.iso();
         const rawItems = await list(s, { limit: n });
-        const rows = await s.db.many(
-            `SELECT p.source_id
-               FROM rent_feed_publications p
-               LEFT JOIN rent_listings l
-                 ON l.id = p.source_id AND l.state = 'active' AND l.expires_at > $1
-              WHERE l.id IS NULL
-              ORDER BY p.source_id ASC`,
-            [now],
-        );
-        const withdrawn = (Array.isArray(rows) ? rows : [])
-            .map((row) => ({ id: String(row.source_id), type: 'listing' }))
-            .filter((row) => listings.isListingId(row.id));
-        const withdrawnIds = new Set(withdrawn.map((row) => row.id));
-        // Withdrawal wins over items: never publish a listing in both arrays in one cacheable response.
-        const items = rawItems.filter((it) => !withdrawnIds.has(it.id));
-        const itemIds = items.map((it) => it.id);
-        if (itemIds.length) {
+        // Record every current candidate BEFORE the final withdrawal check: a new listing hidden/removed between
+        // reads is then explicitly withdrawn and filtered from items/restored rather than entering the cache.
+        const candidateIds = [...new Set(rawItems.map((it) => it.id))];
+        if (candidateIds.length) {
             await s.db.query(
                 `INSERT INTO rent_feed_publications (source_id)
                  SELECT unnest($1::text[]) ON CONFLICT (source_id) DO NOTHING`,
-                [itemIds],
-            );
-            await s.db.query(
-                `UPDATE rent_feed_publications
-                    SET withdrawn = false
-                  WHERE source_id = ANY($1::text[]) AND withdrawn = true`,
-                [itemIds],
+                [candidateIds],
             );
         }
-        if (withdrawn.length) {
-            await s.db.query(
-                `UPDATE rent_feed_publications
-                    SET withdrawn = true
-                  WHERE source_id = ANY($1::text[]) AND withdrawn = false`,
-                [withdrawn.map((row) => row.id)],
-            );
-        }
+        // The withdrawn flag is never cleared by another GET: a wider reader (e.g. limit=100) must not consume a
+        // renewal/restoration before Network's 50-item poll sees it; repeated polls/ETags stay stable.
         const restoredRows = await s.db.many(
             `SELECT l.id, l.kind, l.title, l.description, l.price, l.currency, l.period, l.city, l.region, l.country,
                     l.created_at, l.updated_at
@@ -153,7 +129,35 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
               ORDER BY p.source_id DESC`,
             [now],
         );
-        const servedIds = new Set(itemIds);
+        // Final withdrawal pass runs after item/restoration reads, rechecking new, known and restored listings
+        // against current live state; withdrawal wins over both arrays before serialization/ETag.
+        const checkNow = s.iso();
+        await s.db.query(
+            `UPDATE rent_feed_publications p
+                SET withdrawn = true
+              WHERE p.withdrawn = false
+                AND NOT EXISTS (
+                  SELECT 1 FROM rent_listings l
+                  WHERE l.id = p.source_id AND l.state = 'active' AND l.expires_at > $1
+                )`,
+            [checkNow],
+        );
+        const rows = await s.db.many(
+            `SELECT p.source_id
+               FROM rent_feed_publications p
+               LEFT JOIN rent_listings l
+                 ON l.id = p.source_id AND l.state = 'active' AND l.expires_at > $1
+              WHERE l.id IS NULL
+              ORDER BY p.source_id ASC`,
+            [checkNow],
+        );
+        const withdrawn = (Array.isArray(rows) ? rows : [])
+            .filter((row) => row && row.source_id != null)
+            .map((row) => ({ id: String(row.source_id), type: 'listing' }))
+            .filter((row) => listings.isListingId(row.id));
+        const withdrawnIds = new Set(withdrawn.map((row) => row.id));
+        const items = rawItems.filter((it) => !withdrawnIds.has(it.id));
+        const servedIds = new Set(items.map((it) => it.id));
         const restored = (Array.isArray(restoredRows) ? restoredRows : [])
             .filter((row) => !withdrawnIds.has(String(row.id)) && !servedIds.has(String(row.id)))
             .map(itemOf)

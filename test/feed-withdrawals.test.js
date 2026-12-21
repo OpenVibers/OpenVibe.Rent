@@ -114,7 +114,7 @@ const feedSource = require('../server/feed-source');
             assert.deepStrictEqual(restored.json().items.map((i) => i.id), [newer.id, middle.id].filter((id) => id !== middle.id).concat([older.id]));
             assert.deepStrictEqual(restored.json().withdrawn, [{ id: middle.id, type: 'listing' }]);
             assert.deepStrictEqual(restored.json().restored, [], 'a restored listing inside the page is served in items only');
-            assert.strictEqual((await flagOf(older.id)).withdrawn, false, 'serving it in items clears the withdrawn flag');
+            assert.strictEqual((await flagOf(older.id)).withdrawn, true, 'a wider GET does not clear the pending restoration flag');
             assert.ok(restored.json().items.every((i) => !i.title.includes('contact-marker.invalid')));
         });
 
@@ -164,18 +164,19 @@ const feedSource = require('../server/feed-source');
             assert.deepStrictEqual(two.json().withdrawn, []);
             assert.deepStrictEqual(two.json().restored, [original.get(oldest.id)]);
 
-            // Widening the page moves it into items at its original timestamp/position and clears the flag.
+            // Widening the page moves it into items at its original timestamp/position; the flag stays so a
+            // narrower reader still receives the restoration without needing the wider response.
             const wide = await feed(50);
             assert.deepStrictEqual(wide.json().items, [original.get(newest.id), original.get(middle.id), original.get(oldest.id)]);
             assert.deepStrictEqual(wide.json().withdrawn, []);
             assert.deepStrictEqual(wide.json().restored, []);
-            assert.strictEqual((await flagOf(oldest.id)).withdrawn, false);
+            assert.strictEqual((await flagOf(oldest.id)).withdrawn, true);
 
-            // Narrowing again keeps still-active history quiet: neither withdrawn nor restored.
+            // Narrowing again keeps still-active history and still offers the pending restoration at its old timestamp.
             const narrow = await feed(2);
             assert.deepStrictEqual(narrow.json().items.map((i) => i.id), [newest.id, middle.id]);
             assert.deepStrictEqual(narrow.json().withdrawn, []);
-            assert.deepStrictEqual(narrow.json().restored, []);
+            assert.deepStrictEqual(narrow.json().restored, [original.get(oldest.id)], 'pending restoration stays for narrower polls');
 
             // Expire the middle listing (sweep shape), withdraw it, renew it through the owner API: it returns
             // outside the page in restored with its original timestamp, then in items when the page widens.
@@ -190,17 +191,20 @@ const feedSource = require('../server/feed-source');
             const afterRenew = await feed(1);
             assert.deepStrictEqual(afterRenew.json().items.map((i) => i.id), [newest.id]);
             assert.deepStrictEqual(afterRenew.json().withdrawn, []);
-            assert.deepStrictEqual(afterRenew.json().restored, [original.get(middle.id)], 'renewed outside the page keeps original at');
+            assert.deepStrictEqual(afterRenew.json().restored, [original.get(middle.id), original.get(oldest.id)], 'renewed and still-pending restorations keep original at outside the page');
             const renewEtag = afterRenew.headers.get('etag');
             assert.strictEqual((await feed(1, { 'If-None-Match': renewEtag })).status, 304);
             const renewedWide = await feed(50);
             assert.deepStrictEqual(renewedWide.json().items, [original.get(newest.id), original.get(middle.id), original.get(oldest.id)]);
             assert.deepStrictEqual(renewedWide.json().withdrawn, []);
-            assert.deepStrictEqual(renewedWide.json().restored, []);
-            assert.strictEqual((await flagOf(middle.id)).withdrawn, false);
+            assert.deepStrictEqual(renewedWide.json().restored, [], 'inside the page the restorations are served in items only');
+            assert.strictEqual((await flagOf(middle.id)).withdrawn, true, 'pending restoration survives the wider page');
+            const afterWideNarrow = await feed(1);
+            assert.deepStrictEqual(afterWideNarrow.json().items.map((i) => i.id), [newest.id]);
+            assert.deepStrictEqual(afterWideNarrow.json().restored, [original.get(middle.id), original.get(oldest.id)], 'narrow poll still receives both restorations after a wide GET');
         });
 
-        await check('withdrawal wins over items and restored in serve, recording only served items', async () => {
+        await check('withdrawal wins over items and restored in serve, recording candidates before the final withdrawal check', async () => {
             const idA = `rnt_${'0'.repeat(25)}1`;
             const idB = `rnt_${'0'.repeat(25)}2`;
             const idC = `rnt_${'0'.repeat(25)}3`;
@@ -236,11 +240,104 @@ const feedSource = require('../server/feed-source');
             assert.deepStrictEqual(out.restored.map((i) => i.id), [idC], 'restored overlapping withdrawn or items is omitted; clean restore stays');
             assert.ok(!out.restored.some((i) => i.id === idA), 'withdrawal wins over restored');
             const inserted = calls.find((c) => c.kind === 'query' && /INSERT INTO rent_feed_publications/.test(c.sql));
-            assert.deepStrictEqual(inserted.values[0], [idB], 'only final served items are recorded');
+            assert.deepStrictEqual(inserted.values[0], [idA, idB], 'all current candidates are recorded before the final withdrawal check');
             const cleared = calls.find((c) => c.kind === 'query' && /SET withdrawn = false/.test(c.sql));
-            assert.deepStrictEqual(cleared.values[0], [idB], 'only final served items clear the withdrawn flag');
+            assert.strictEqual(cleared, undefined, 'a wider read never clears withdrawn/restoration flags');
             const marked = calls.find((c) => c.kind === 'query' && /SET withdrawn = true/.test(c.sql));
-            assert.deepStrictEqual(marked.values[0], [idA], 'validated withdrawn ids are marked, never invalid ids');
+            assert.ok(marked, 'the final withdrawal pass marks no-longer-live receipts withdrawn');
+            const withdrawnQuery = calls.filter((c) => c.kind === 'many' && /LEFT JOIN rent_listings l/.test(c.sql));
+            assert.ok(withdrawnQuery.length >= 1, 'final withdrawal query runs after the restored read');
+        });
+
+        await check('a candidate, known or restored listing hidden/expired during the read is withdrawn, not served', async () => {
+            await reset();
+            const race = await make(kim, { title: 'Race secret candidate', kind: 'apartment', city: 'Lisbon', country: 'PT' });
+            const origQuery = t.ctx.s.db.query;
+            let fired = false;
+            t.ctx.s.db.query = async function patchedInsert(sql, params) {
+                if (!fired && typeof sql === 'string' && sql.includes('INSERT INTO rent_feed_publications')) {
+                    fired = true;
+                    await origQuery.call(t.ctx.s.db, "UPDATE rent_listings SET state = 'hidden' WHERE id = $1", [race.id]);
+                }
+                return await origQuery.call(t.ctx.s.db, sql, params);
+            };
+            try {
+                let r = await feed(50);
+                assert.strictEqual(fired, true, 'the read hook ran on candidate recording');
+                assert.strictEqual(r.status, 200, r.text);
+                assert.deepStrictEqual(r.json().items, [], 'new listing hidden during the read is not served');
+                assert.deepStrictEqual(r.json().withdrawn, [{ id: race.id, type: 'listing' }]);
+                assert.ok(!r.text.includes('Race secret candidate'));
+                assert.strictEqual((await flagOf(race.id)).withdrawn, true);
+            } finally {
+                t.ctx.s.db.query = origQuery;
+            }
+            // Known active listing and restored listing both go hidden/expired before the final withdrawal pass.
+            await reset();
+            const known = await make(kim, { title: 'Known secret listing', kind: 'room', city: 'Porto', country: 'PT' });
+            const restored = await make(lee, { title: 'Restored secret listing', kind: 'house', city: 'Berlin', country: 'DE' });
+            let r = await feed(50);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [restored.id, known.id]);
+            await t.ctx.s.db.query("UPDATE rent_listings SET state = 'expired' WHERE id = $1", [restored.id]);
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: restored.id, type: 'listing' }]);
+            await t.ctx.s.db.query("UPDATE rent_listings SET state = 'active' WHERE id = $1", [restored.id]);
+            let raced = false;
+            t.ctx.s.db.query = async function patchedMark(sql, params) {
+                if (!raced && typeof sql === 'string' && sql.includes('SET withdrawn = true')) {
+                    raced = true;
+                    await origQuery.call(t.ctx.s.db, "UPDATE rent_listings SET state = 'hidden' WHERE id = $1", [known.id]);
+                    await origQuery.call(t.ctx.s.db, "UPDATE rent_listings SET state = 'removed' WHERE id = $1", [restored.id]);
+                }
+                return await origQuery.call(t.ctx.s.db, sql, params);
+            };
+            try {
+                r = await feed(50);
+                assert.strictEqual(raced, true);
+                assert.deepStrictEqual(r.json().items, [], 'known and restored listings made private during the read are not served');
+                assert.deepStrictEqual(r.json().restored, [], 'restored listing made private during the read is not restored');
+                assert.deepStrictEqual(r.json().withdrawn.map((w) => w.id).sort(), [known.id, restored.id].sort());
+                assert.ok(!r.text.includes('Known secret listing') && !r.text.includes('Restored secret listing'));
+            } finally {
+                t.ctx.s.db.query = origQuery;
+            }
+        });
+
+        await check('a 100-style wide GET does not clear pending renewals/restores before a narrow Network poll', async () => {
+            await reset();
+            const oldest = await make(kim, { title: 'Wide restored oldest', kind: 'apartment', city: 'Lisbon', country: 'PT' });
+            const middle = await make(kim, { title: 'Wide renewed middle', kind: 'room', city: 'Porto', country: 'PT' });
+            const newest = await make(lee, { title: 'Wide newest live', kind: 'house', city: 'Berlin', country: 'DE' });
+            const at = {
+                [oldest.id]: '2026-02-01T01:00:00.000Z',
+                [middle.id]: '2026-02-01T02:00:00.000Z',
+                [newest.id]: '2026-02-01T03:00:00.000Z',
+            };
+            for (const id of [oldest.id, middle.id, newest.id]) {
+                await t.ctx.s.db.query('UPDATE rent_listings SET created_at = $2, updated_at = $2 WHERE id = $1', [id, at[id]]);
+            }
+            let r = await feed(50);
+            const original = new Map(r.json().items.map((i) => [i.id, i]));
+            await t.ctx.s.db.query("UPDATE rent_listings SET state = 'hidden' WHERE id = $1", [oldest.id]);
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: oldest.id, type: 'listing' }]);
+            await t.ctx.s.db.query("UPDATE rent_listings SET state = 'active' WHERE id = $1", [oldest.id]);
+            const past = new Date(Date.parse(t.ctx.s.iso()) - 3600_000).toISOString();
+            await t.ctx.s.db.query("UPDATE rent_listings SET state = 'expired', expires_at = $2 WHERE id = $1", [middle.id, past]);
+            r = await feed(50);
+            assert.deepStrictEqual(r.json().withdrawn, [{ id: middle.id, type: 'listing' }]);
+            const renewed = await t.get(`/api/v1/listings/${middle.id}/renew`, { method: 'POST', as: kim, headers: SAME });
+            assert.strictEqual(renewed.status, 200, renewed.text);
+            // Wide GET includes both pending restorations in items; a narrow Network poll must still receive both.
+            r = await feed(3);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest.id, middle.id, oldest.id]);
+            assert.deepStrictEqual(r.json().restored, []);
+            r = await feed(1);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest.id]);
+            assert.deepStrictEqual(r.json().restored, [original.get(middle.id), original.get(oldest.id)], 'wide GET did not consume either restoration');
+            assert.deepStrictEqual(r.json().restored.map((i) => i.at), [at[middle.id], at[oldest.id]]);
+            const etag = r.headers.get('etag');
+            assert.strictEqual((await feed(1, { 'If-None-Match': etag })).status, 304);
         });
 
         await check('HTTP handler defensively filters normalized items and restored by validated withdrawals before ETag', async () => {
