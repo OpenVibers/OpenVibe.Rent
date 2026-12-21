@@ -47,6 +47,22 @@ function stripMarkup(value) {
 /** Plain text: no markup, control characters or runs of spaces, bounded to max. */
 const clean = (value, max) => stripMarkup(value).replace(CONTROL, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim();
 
+/** Description as plain words: markdown images become their alt text, links their label, never a media URL. */
+function plainDescription(value, max) {
+    return String(value == null ? '' : value)
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
+        .replace(/!\[([^\]]*)\]\(\s*[^)\s]+(?:\s+"[^"]*")?\s*\)/gi, ' $1 ')
+        .replace(/\[([^\]]*)\]\(\s*[^)\s]+(?:\s+"[^"]*")?\s*\)/g, ' $1 ')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/[<>]/g, ' ')
+        .replace(CONTROL, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, max)
+        .trim();
+}
+
 /** An ISO instant for a stored time, or null when it is missing or unparseable. */
 function isoOf(value) {
     if (value instanceof Date) {
@@ -72,7 +88,7 @@ function itemOf(row) {
     const kind = clean(listings.KIND_TEXT[row.kind] || row.kind, 80);
     const price = clean(listings.priceText(row), 120);
     const place = clean([row.city, row.region, row.country].filter(Boolean).join(', '), 160);
-    const excerpt = clean(row.description, 300);
+    const excerpt = plainDescription(row.description, 300);
     const text = [kind, price, place, excerpt].filter(Boolean).join(' · ').slice(0, 500).trim();
     const item = {
         id: row.id,
@@ -118,14 +134,16 @@ async function serve(s, { limit = DEFAULT_LIMIT } = {}) {
             );
         }
         // The withdrawn flag is never cleared by another GET: a wider reader (e.g. limit=100) must not consume a
-        // renewal/restoration before Network's 50-item poll sees it; repeated polls/ETags stay stable.
+        // renewal/restoration before Network's 50-item poll sees it; repeated polls/ETags stay stable. Every tracked
+        // active listing outside this page is replayed with its current public fields (title/price/description) at its
+        // original publication time, so edits below the page window reach Network in either reader order instead of
+        // leaving stale card fields behind a 304.
         const restoredRows = await s.db.many(
             `SELECT l.id, l.kind, l.title, l.description, l.price, l.currency, l.period, l.city, l.region, l.country,
                     l.created_at, l.updated_at
                FROM rent_feed_publications p
                JOIN rent_listings l ON l.id = p.source_id
-              WHERE p.withdrawn = true
-                AND l.state = 'active' AND l.expires_at > $1
+              WHERE l.state = 'active' AND l.expires_at > $1
               ORDER BY p.source_id DESC`,
             [now],
         );

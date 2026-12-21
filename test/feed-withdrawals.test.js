@@ -151,8 +151,7 @@ const feedSource = require('../server/feed-source');
             assert.strictEqual(one.status, 200, one.text);
             assert.deepStrictEqual(one.json().items.map((i) => i.id), [newest.id]);
             assert.deepStrictEqual(one.json().withdrawn, []);
-            assert.deepStrictEqual(one.json().restored, [original.get(oldest.id)], 'restored outside the page at its original feed item/timestamp');
-            assert.ok(!one.json().restored.some((i) => i.id === middle.id), 'never-withdrawn active history is not restored');
+            assert.deepStrictEqual(one.json().restored, [original.get(middle.id), original.get(oldest.id)], 'tracked active history and the restored listing replay outside the page at their original feed items/timestamps');
             assert.strictEqual((await flagOf(oldest.id)).withdrawn, true, 'flag stays while the restored listing is outside the page');
             const oneEtag = one.headers.get('etag');
             const oneAgain = await feed(1);
@@ -202,6 +201,61 @@ const feedSource = require('../server/feed-source');
             const afterWideNarrow = await feed(1);
             assert.deepStrictEqual(afterWideNarrow.json().items.map((i) => i.id), [newest.id]);
             assert.deepStrictEqual(afterWideNarrow.json().restored, [original.get(middle.id), original.get(oldest.id)], 'narrow poll still receives both restorations after a wide GET');
+        });
+
+        await check('an active listing edited below the page limit carries current fields at its original position; descriptions stay plain', async () => {
+            await reset();
+            const oldest = await make(kim, { title: 'Older title', description: 'Old plain description', price: 1000 });
+            const middle = await make(kim, { title: 'Middle listing', description: 'Middle description', price: 1500 });
+            const newest = await make(lee, { title: 'Newest page top', description: 'Newest description', price: 2000 });
+            const at = {
+                [oldest.id]: '2026-03-01T01:00:00.000Z',
+                [middle.id]: '2026-03-01T02:00:00.000Z',
+                [newest.id]: '2026-03-01T03:00:00.000Z',
+            };
+            for (const id of [oldest.id, middle.id, newest.id]) {
+                await t.ctx.s.db.query('UPDATE rent_listings SET created_at = $2, updated_at = $2 WHERE id = $1', [id, at[id]]);
+            }
+            let r = await feed(50);
+            assert.deepStrictEqual(r.json().items.map((i) => i.id), [newest.id, middle.id, oldest.id]);
+            const narrowBefore = await feed(2);
+            assert.deepStrictEqual(narrowBefore.json().items.map((i) => i.id), [newest.id, middle.id]);
+            assert.deepStrictEqual(narrowBefore.json().restored.map((i) => i.id), [oldest.id]);
+            assert.strictEqual(narrowBefore.json().restored[0].title, 'Older title');
+            assert.ok(narrowBefore.json().restored[0].text.includes('1,000 EUR a month'));
+            const oldEtag = narrowBefore.headers.get('etag');
+
+            // Edit the active listing outside the 2-item page; its description includes markdown media that must be
+            // rendered as plain words, never a thumbnail or URL.
+            await t.ctx.s.db.query(
+                "UPDATE rent_listings SET title = 'Edited title', price = 1750, description = $2, updated_at = $3 WHERE id = $1",
+                [oldest.id, 'New plain ![photo](https://evil.example/x.png) [site](https://evil.example/page) text.', '2026-03-02T00:00:00.000Z'],
+            );
+            const editedNarrow = await feed(2, { 'If-None-Match': oldEtag });
+            assert.strictEqual(editedNarrow.status, 200, 'an edit below the page limit invalidates the old ETag, never 304');
+            assert.strictEqual(editedNarrow.json().restored.length, 1);
+            const edited = editedNarrow.json().restored[0];
+            assert.strictEqual(edited.id, oldest.id);
+            assert.strictEqual(edited.title, 'Edited title');
+            assert.strictEqual(edited.at, at[oldest.id], 'the edited listing keeps its original publication position');
+            assert.ok(edited.text.includes('1,750 EUR a month'), edited.text);
+            assert.ok(edited.text.includes('New plain photo site text.'), edited.text);
+            assert.ok(!edited.text.includes('evil.example') && !edited.text.includes('!['), 'markdown media URLs never survive in the plain description');
+            assert.ok(!('picture' in edited), 'no implicit media is supplied for the listing');
+            const editedEtag = editedNarrow.headers.get('etag');
+            assert.strictEqual((await feed(2, { 'If-None-Match': editedEtag })).status, 304);
+
+            // A wide reader sees the edit in items; a later narrow reader still gets the edited card outside its page.
+            const wide = await feed(50);
+            const wideItem = wide.json().items.find((i) => i.id === oldest.id);
+            assert.strictEqual(wideItem.title, 'Edited title');
+            assert.ok(wideItem.text.includes('1,750 EUR a month'));
+            assert.strictEqual(wideItem.at, at[oldest.id]);
+            assert.deepStrictEqual(wide.json().restored, []);
+            const afterWide = await feed(2);
+            assert.deepStrictEqual(afterWide.json().items.map((i) => i.id), [newest.id, middle.id]);
+            assert.deepStrictEqual(afterWide.json().restored.map((i) => [i.id, i.title]), [[oldest.id, 'Edited title']]);
+            assert.strictEqual((await feed(2, { 'If-None-Match': afterWide.headers.get('etag') })).status, 304);
         });
 
         await check('withdrawal wins over items and restored in serve, recording candidates before the final withdrawal check', async () => {
