@@ -131,6 +131,7 @@ function renderPage(o) {
 ${appIcon.headTags({ site: 'rent' })}
 <link rel="stylesheet" href="${asset('css/app.css')}">
 ${o.feed ? `<link rel="alternate" type="application/atom+xml" title="${esc(o.feed.title)}" href="${esc(o.feed.href)}">` : ''}
+${o.feed && o.feed.json ? `<link rel="alternate" type="application/feed+json" title="${esc(o.feed.title)}" href="${esc(o.feed.json)}">` : ''}
 ${seo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', title: 'OpenVibe.Rent — newest listings' })}
 <!-- The shared showcase stylesheet on every page, not only the home: inner pages use its buttons (sc-btn), and without it a sign-in button drew as a bare link (phone sweep, 2026-11-01). It is scoped to its own sc- classes. -->
 ${[...new Set(['showcase.css', ...(o.styles || [])])].map((name) => `<link rel="stylesheet" href="${esc(ovServe.url(name))}">`).join('\n')}
