@@ -69,6 +69,22 @@ async function search(s, filters, { limit = listings.PAGE_SIZE, before = null } 
     return { rows: page, next: rows.length > limit ? page[page.length - 1].id : null };
 }
 
+/**
+ * The public feed's newest live listings (openvibe-shared/feed-source, server/feed-source.js): active, not past
+ * expires_at, newest first by id like search(), and only the public columns — never owner, contact_url, reports or
+ * any internal field. The caller bounds limit to 1..100.
+ */
+const listFeed = (s, limit = 50) => {
+    const asked = Number.parseInt(limit, 10);
+    const n = Number.isFinite(asked) ? Math.min(100, Math.max(1, asked)) : 50;
+    return s.db.many(
+        `SELECT id, kind, title, description, price, currency, period, city, region, country, created_at, updated_at
+           FROM rent_listings
+          WHERE state = 'active' AND expires_at > $1
+          ORDER BY id DESC LIMIT $2`,
+        [s.iso(), n]);
+};
+
 const countMatching = async (s, filters, { sinceISO = null } = {}) => {
     const w = buildWhere(filters, { sinceISO, nowISO: s.iso() });
     return Number(await s.db.value(`SELECT count(*) FROM rent_listings WHERE ${w.sql}`, w.values));
@@ -251,7 +267,7 @@ const deleteSaved = (s, id, subject) => s.db.exec('DELETE FROM rent_saved_search
 const markSavedSeen = (s, id, at) => s.db.exec('UPDATE rent_saved_searches SET last_seen_at = $2 WHERE id = $1', [id, at]);
 
 module.exports = {
-    insert, get, search, countMatching, facets, update, expireListings, renew, setState, remove,
+    insert, get, search, listFeed, countMatching, facets, update, expireListings, renew, setState, remove,
     countActiveByOwner, countCreatedToday, listByOwner,
     reportsFor, addReport, staffQueue, staffCounts,
     getCheck, putCheck, recheckUnchanged, unscreenedActive, flaggedQueue, countFlagged, markCheckReviewed, checksFor,
