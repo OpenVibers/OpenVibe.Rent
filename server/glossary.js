@@ -8,21 +8,59 @@
  * Entries without a label or an https target URL are dropped here, never rendered.
  */
 const HTTPS = /^https:\/\//;
+const MAX_BYTES = 2 * 1024 * 1024;
+const MAX_TERMS = 5000;
+const MAX_ALIASES = 32;
+const LIMITS = { id: 120, label: 200, url: 500, summary: 1200, site: 120, kind: 40, alias: 200 };
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function readJsonBounded(res, maxBytes) {
+    const declared = Number(res && res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : NaN);
+    if (Number.isFinite(declared) && declared > maxBytes) throw new Error(`terms registry answered more than ${maxBytes} bytes`);
+    if (res && res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let total = 0;
+        try {
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (!value || !value.byteLength) continue;
+                total += value.byteLength;
+                if (total > maxBytes) {
+                    try { await reader.cancel(); } catch { /* */ }
+                    throw new Error(`terms registry answered more than ${maxBytes} bytes`);
+                }
+                chunks.push(Buffer.from(value));
+            }
+        } finally {
+            try { reader.releaseLock(); } catch { /* */ }
+        }
+        return JSON.parse(Buffer.concat(chunks, total).toString('utf8'));
+    }
+    if (res && typeof res.arrayBuffer === 'function') {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.byteLength > maxBytes) throw new Error(`terms registry answered more than ${maxBytes} bytes`);
+        return JSON.parse(buf.toString('utf8'));
+    }
+    const data = await res.json();
+    if (Buffer.byteLength(JSON.stringify(data), 'utf8') > maxBytes) throw new Error(`terms registry answered more than ${maxBytes} bytes`);
+    return data;
+}
 
 function cleanTerm(t) {
     if (!t || typeof t !== 'object') return null;
-    const label = typeof t.label === 'string' ? t.label.trim() : '';
-    const url = typeof t.url === 'string' ? t.url.trim() : '';
+    const label = typeof t.label === 'string' ? t.label.trim().slice(0, LIMITS.label) : '';
+    const url = typeof t.url === 'string' ? t.url.trim().slice(0, LIMITS.url) : '';
     if (!label || !HTTPS.test(url)) return null;
     return {
-        id: typeof t.id === 'string' ? t.id : '',
+        id: typeof t.id === 'string' ? t.id.slice(0, LIMITS.id) : '',
         label,
         url,
-        summary: typeof t.summary === 'string' ? t.summary.trim() : '',
-        site: typeof t.site === 'string' ? t.site.trim() : '',
-        kind: typeof t.kind === 'string' && t.kind.trim() ? t.kind.trim() : 'concept',
-        aliases: Array.isArray(t.aliases) ? t.aliases.filter((a) => typeof a === 'string' && a.trim()).map((a) => a.trim()) : [],
+        summary: typeof t.summary === 'string' ? t.summary.trim().slice(0, LIMITS.summary) : '',
+        site: typeof t.site === 'string' ? t.site.trim().slice(0, LIMITS.site) : '',
+        kind: typeof t.kind === 'string' && t.kind.trim() ? t.kind.trim().slice(0, LIMITS.kind) : 'concept',
+        aliases: Array.isArray(t.aliases) ? t.aliases.filter((a) => typeof a === 'string' && a.trim()).slice(0, MAX_ALIASES).map((a) => a.trim().slice(0, LIMITS.alias)) : [],
     };
 }
 
@@ -36,10 +74,12 @@ function createGlossaryClient({ networkUrl, fetchImpl = null, ttlMs = 10 * 60 * 
                 headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs),
             });
             if (!res || !res.ok) throw new Error(`terms registry answered ${res && res.status}`);
-            const data = await res.json();
+            const data = await readJsonBounded(res, MAX_BYTES);
             if (!data || !Array.isArray(data.terms)) throw new Error('terms registry answered without a terms list');
+            if (data.terms.length > MAX_TERMS) throw new Error(`terms registry answered more than ${MAX_TERMS} terms`);
+            if (typeof data.version === 'string' && data.version.length > 120) throw new Error('terms registry answered an unexpected version');
             cache = { at: now(), version: typeof data.version === 'string' ? data.version : '',
-                terms: data.terms.map(cleanTerm).filter(Boolean) };
+                terms: data.terms.slice(0, MAX_TERMS).map(cleanTerm).filter(Boolean) };
             return cache;
         } catch (err) {
             if (cache) return cache;

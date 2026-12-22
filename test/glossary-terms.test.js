@@ -30,6 +30,8 @@ const jsonRes = (body, ok = true, status = 200) => ({ ok, status, json: async ()
     assert.equal(cleanTerm({ label: 'X', url: 'http://openvibe.live/' }), null, 'http targets are not linked');
     assert.equal(cleanTerm({ label: ' ', url: 'https://openvibe.live/' }), null);
     assert.deepStrictEqual(cleanTerm(TERMS.terms[0]).aliases, ['Live']);
+    assert.ok(cleanTerm({ ...TERMS.terms[0], aliases: Array.from({ length: 40 }, (_, i) => `Alias ${i}`) }).aliases.length <= 32, 'aliases are capped');
+    assert.ok(cleanTerm({ ...TERMS.terms[0], label: 'X'.repeat(300) }).label.length <= 200, 'labels are bounded');
 
     // Client: TTL cache, stale-on-error, propagate-with-nothing.
     let now = 1000000;
@@ -54,6 +56,42 @@ const jsonRes = (body, ok = true, status = 200) => ({ ok, status, json: async ()
     await assert.rejects(empty.list(), /down/);
     const badStatus = createGlossaryClient({ networkUrl: 'https://network.test', fetchImpl: async () => jsonRes({}, false, 503) });
     await assert.rejects(badStatus.list(), /503/);
+
+    const declared = createGlossaryClient({
+        networkUrl: 'https://network.test',
+        fetchImpl: async () => ({ ok: true, status: 200, headers: new Headers({ 'content-length': String(2 * 1024 * 1024 + 1) }), body: null }),
+    });
+    await assert.rejects(declared.list(), /more than .* bytes/, 'declared oversized response refused');
+
+    let cancelled = false;
+    const chunks = Array.from({ length: 12 }, () => new Uint8Array(200 * 1024).fill(32));
+    const streaming = createGlossaryClient({
+        networkUrl: 'https://network.test',
+        fetchImpl: async () => ({
+            ok: true, status: 200, headers: new Headers(),
+            body: new ReadableStream({
+                pull(controller) { const next = chunks.shift(); if (next) controller.enqueue(next); else controller.close(); },
+                cancel() { cancelled = true; },
+            }),
+        }),
+    });
+    await assert.rejects(streaming.list(), /more than .* bytes/, 'streamed oversized response refused');
+    assert.equal(cancelled, true, 'oversized stream cancelled');
+
+    const manyTerms = { version: 'v1', terms: Array.from({ length: 5001 }, (_, i) => ({ id: `t${i}`, label: `Term ${i}`, url: `https://openvibe.network/${i}`, kind: 'concept' })) };
+    const tooMany = createGlossaryClient({ networkUrl: 'https://network.test', fetchImpl: async () => jsonRes(manyTerms) });
+    await assert.rejects(tooMany.list(), /more than 5000 terms/, 'oversized term count refused before rendering');
+
+    let cacheNow = 0;
+    let badRefresh = false;
+    const cachedBefore = createGlossaryClient({
+        networkUrl: 'https://network.test', ttlMs: 1000, now: () => cacheNow,
+        fetchImpl: async () => jsonRes(badRefresh ? manyTerms : TERMS),
+    });
+    await cachedBefore.list();
+    cacheNow = 2000;
+    badRefresh = true;
+    assert.equal((await cachedBefore.list()).terms.length, 2, 'last good entry survives a bad refreshed registry');
 
     // Renderer: kind order, label order, escaping, honest empty state.
     const page = String(glossaryPage({ version: 'v9', terms: [
