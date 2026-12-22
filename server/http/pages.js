@@ -24,7 +24,7 @@ const { createDiscoveryRoutes, homeJsonLd } = require('./discovery');
 const { sameOrigin } = require('./principal');
 const { html, raw, render, table, notice, time, dayText, badge } = require('../render/html');
 const S = require('../render/short');
-const { send } = require('../render/layout');
+const { send, HOME_META } = require('../render/layout');
 const listings = require('../listings/listings');
 const store = require('../listings/store');
 const service = require('../listings/service');
@@ -249,8 +249,8 @@ ${home.doors([{ href: '/fair', label: 'Is this rent fair?' }, { href: '/housing'
         ];
         page(req, res, {
             index: true, cache: signedIn(req) ? null : PUBLIC_CACHE,
-            title: 'Every rental site in one search',
-            description: 'Search Craigslist, Zillow, Apartments.com and more at once, check any rent against Census data for 885 US cities, and find HUD housing.',
+            title: HOME_META.rent.title, fullTitle: true,
+            description: HOME_META.rent.description,
             jsonLd,
             styles: [showcase.STYLESHEET, ...home.STYLES], localStyles: ['css/home.css'],
             body: raw(foldedHome(html`${raw(hero)}

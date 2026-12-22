@@ -40,6 +40,20 @@ const RENT_NAV = [
     { label: 'Safety', href: '/safety', more: true },
 ];
 
+// The home page's searched title and description per brand (M6-1): the words people search for, not the slogan. The
+// home routes serve these as the whole title, a page with no title of its own falls back to them, and llms-full names
+// the same home title. The slogans stay as display copy in the heroes.
+const HOME_META = {
+    rent: {
+        title: 'OpenVibe.Rent: Apartments, Houses & Rooms for Rent',
+        description: 'Apartments, houses and rooms for rent from every rental site in one search, with typical rents by city. OpenVibe handles no payments or deposits.',
+    },
+    homes: {
+        title: 'OpenVibe.Homes: Homes for Sale, Every Site One Search',
+        description: 'Homes for sale: search every listing site in one place, with Census median home values by city and links to county property records.',
+    },
+};
+
 // OpenVibe.Homes (server/homes) uses this layout with its own name and navigation; sign-in and the board stay on
 // OpenVibe.Rent (one account place), so the Homes navbar sends people there.
 const HOMES = {
@@ -71,7 +85,7 @@ function setRelease(id) { if (id) RELEASE = String(id); }
 
 /**
  * o: title, description, body (html), viewer, config, path, index (default false), scripts [rel],
- *    crumbs [{ label, href }], jsonLd [nodes] (serialised by openvibe-shared/seo), styles [openvibe-shared stylesheet names], localStyles [this service's own extra stylesheets under public/, e.g. css/housing.css]
+ *    fullTitle (the title is already whole: no site suffix), crumbs [{ label, href }], jsonLd [nodes] (serialised by openvibe-shared/seo), styles [openvibe-shared stylesheet names], localStyles [this service's own extra stylesheets under public/, e.g. css/housing.css]
  */
 function renderPage(o) {
     const viewer = o.viewer || { kind: 'anonymous' };
@@ -113,10 +127,10 @@ function renderPage(o) {
     return shell.page({
         name: SITE_NAME,
         lang: 'en',
-        title: o.title || (homes ? `${SITE_NAME}: Homes for Sale, Every Site One Search` : `${SITE_NAME}: Apartments, Houses & Rooms for Rent`),
-        titleSuffix: o.title ? ` · ${SITE_NAME}` : '',
+        title: o.title || HOME_META[homes ? 'homes' : 'rent'].title,
+        titleSuffix: o.title && !o.fullTitle ? ` · ${SITE_NAME}` : '',
         siteName: SITE_NAME,
-        description: o.description || (homes ? 'Homes for sale: search every listing site in one place, with prices from public records.' : 'Apartments, houses and rooms for rent from every rental site in one search, with typical rents by city. OpenVibe handles no payments or deposits.'),
+        description: o.description || HOME_META[homes ? 'homes' : 'rent'].description,
         canonical,
         // A public page names its Markdown twin (openvibe-shared/agent-layer).
         agentLayer: hasTwin,
@@ -174,4 +188,4 @@ function send(res, status, o) {
 
 const NAV = RENT_NAV;
 
-module.exports = { renderPage, send, asset, assetVersion, setRelease, SITE_NAME, NETWORK_URL, NAV, HOMES, raw, html };
+module.exports = { renderPage, send, asset, assetVersion, setRelease, SITE_NAME, NETWORK_URL, NAV, HOMES, HOME_META, raw, html };

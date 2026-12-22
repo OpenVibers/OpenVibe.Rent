@@ -3,7 +3,7 @@
  * Searched titles (M6-1): both brands this layout serves lead their home/fallback titles and descriptions
  * with the words people search for (apartments/houses/rooms for rent; homes for sale) instead of the bare
  * slogan; a short page title still carries the site suffix; a long listing title keeps its full text. The
- * llms-full home title matches the served home title. Per-listing titles live in the held http/pages.js
+ * home routes on both hosts serve exactly these (HTML, OG, X), and llms-full names the same home title. Per-listing titles live in the held http/pages.js
  * (Rent #504 glossary) and are unchanged here.
  */
 delete process.env.NODE_USE_ENV_PROXY;
@@ -62,29 +62,46 @@ const page = (o) => String(renderPage({ config, index: true, viewer: { kind: 'an
         assert.ok(titleOf(html).length <= 60, 'long title within 60 chars');
     });
 
-    const RENT_SERVed_TITLE = 'Every rental site in one search · OpenVibe.Rent';
-    const RENT_SERVed_DESC = 'Search Craigslist, Zillow, Apartments.com and more at once, check any rent against Census data for 885 US cities, and find HUD housing.';
-    const HOMES_SERVed_TITLE = 'Homes for sale on every site, one search · OpenVibe.Homes';
-    const HOMES_SERVed_DESC = 'Search Zillow, Realtor.com, Redfin, Homes.com, Trulia and Craigslist at once, with HUD and bank homes, home values for 885 cities and county records.';
-    await check('both real hosts serve metadata matching discovery (HTML, OG and X)', async () => {
+    // The home routes serve the searched metadata itself, whole (no second site suffix), not their own older titles.
+    const RENT_TITLE = 'OpenVibe.Rent: Apartments, Houses & Rooms for Rent';
+    const RENT_DESC = 'Apartments, houses and rooms for rent from every rental site in one search, with typical rents by city. OpenVibe handles no payments or deposits.';
+    const HOMES_TITLE = 'OpenVibe.Homes: Homes for Sale, Every Site One Search';
+    const HOMES_DESC = 'Homes for sale: search every listing site in one place, with Census median home values by city and links to county property records.';
+    const assertHomeMeta = (text, title, desc, who) => {
+        assert.strictEqual(titleOf(text), title, `${who} <title>`);
+        assert.strictEqual(metaOf(text, 'og:title'), title, `${who} og:title`);
+        assert.strictEqual(metaOf(text, 'twitter:title'), title, `${who} twitter:title`);
+        assert.strictEqual(metaOf(text, 'description'), desc, `${who} description`);
+        assert.strictEqual(metaOf(text, 'og:description'), desc, `${who} og:description`);
+        assert.strictEqual(metaOf(text, 'twitter:description'), desc, `${who} twitter:description`);
+    };
+    await check('the Homes fallback describes Census estimates and county record links, not prices from records', () => {
+        const desc = metaOf(page({ site: 'homes' }), 'description');
+        assert.strictEqual(desc, HOMES_DESC);
+        assert.ok(!/prices from public records/i.test(desc), desc);
+    });
+
+    await check('both real home routes serve the searched title and description (HTML, OG, X and llms-full)', async () => {
         const pages = await publicPages(null);
         const home = pages.find((p) => p.path === '/');
         assert.ok(home, 'home entry exists');
-        assert.strictEqual(home.title, RENT_SERVed_TITLE, 'Rent llms-full home title matches the served Rent title');
+        assert.strictEqual(home.title, RENT_TITLE, 'Rent discovery home title matches the served Rent title');
 
         const t = await boot();
         try {
             const r = await t.get('/');
             assert.strictEqual(r.status, 200);
-            assert.strictEqual(titleOf(r.text), RENT_SERVed_TITLE);
-            assert.strictEqual(metaOf(r.text, 'og:title'), RENT_SERVed_TITLE);
-            assert.strictEqual(metaOf(r.text, 'twitter:title'), RENT_SERVed_TITLE);
-            assert.strictEqual(metaOf(r.text, 'description'), RENT_SERVed_DESC);
-            assert.strictEqual(metaOf(r.text, 'og:description'), RENT_SERVed_DESC);
-            assert.strictEqual(metaOf(r.text, 'twitter:description'), RENT_SERVed_DESC);
-            assert.ok(RENT_SERVed_DESC.length <= 160, 'Rent served description complete under the cap');
+            assertHomeMeta(r.text, RENT_TITLE, RENT_DESC, 'Rent guest');
+            assert.ok(r.text.includes('Every rental site.'), 'the Rent hero copy is unchanged');
+            const signed = await t.get('/', { as: t.network.addUser('seo') });
+            assert.strictEqual(signed.status, 200);
+            assertHomeMeta(signed.text, RENT_TITLE, RENT_DESC, 'Rent signed in');
             const full = await t.get('/llms-full.txt');
-            assert.ok(full.text.includes(RENT_SERVed_TITLE), 'Rent llms-full carries the served home title');
+            assert.strictEqual(full.status, 200);
+            assert.ok(full.text.includes(RENT_TITLE), 'Rent llms-full carries the served home title');
+            const inner = await t.get('/in');
+            assert.ok(/ · OpenVibe\.Rent<\/title>/.test(inner.text), 'a city list page keeps its own suffixed title');
+            assert.notStrictEqual(titleOf(inner.text), RENT_TITLE);
         } finally { await t.close(); }
 
         const th = await boot({ env: { RENT_HOMES_URL: 'https://openvibe.homes' } });
@@ -100,15 +117,13 @@ const page = (o) => String(renderPage({ config, index: true, viewer: { kind: 'an
         try {
             const r = await homesGet('/');
             assert.strictEqual(r.status, 200, `homes home ${r.status}`);
-            assert.strictEqual(titleOf(r.text), HOMES_SERVed_TITLE);
-            assert.strictEqual(metaOf(r.text, 'og:title'), HOMES_SERVed_TITLE);
-            assert.strictEqual(metaOf(r.text, 'twitter:title'), HOMES_SERVed_TITLE);
-            assert.strictEqual(metaOf(r.text, 'description'), HOMES_SERVed_DESC);
-            assert.strictEqual(metaOf(r.text, 'og:description'), HOMES_SERVed_DESC);
-            assert.strictEqual(metaOf(r.text, 'twitter:description'), HOMES_SERVed_DESC);
+            assertHomeMeta(r.text, HOMES_TITLE, HOMES_DESC, 'Homes');
+            assert.ok(r.text.includes('Buying a home?'), 'the Homes hero copy is unchanged');
             const full = await homesGet('/llms-full.txt');
             assert.strictEqual(full.status, 200);
-            assert.ok(full.text.includes(HOMES_SERVed_TITLE), 'Homes llms-full carries the served home title');
+            assert.ok(full.text.includes(HOMES_TITLE), 'Homes llms-full carries the served home title');
+            const inner = await homesGet('/in');
+            assert.ok(/ · OpenVibe\.Homes<\/title>/.test(inner.text), 'the Homes city list keeps its own suffixed title');
         } finally { await th.close(); }
     });
 

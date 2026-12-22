@@ -18,6 +18,7 @@ const { asyncRouter } = require('./router');
 const store = require('../listings/store');
 const cities = require('../aggregate/cities');
 const listings = require('../listings/listings');
+const { HOME_META } = require('../render/layout');
 
 const SITE_NAME = 'OpenVibe.Rent';
 const DESCRIPTION = 'OpenVibe.Rent — every rental site, one search: apartments, houses, rooms, furnished stays, commercial space, parking, storage and cars across Craigslist, Facebook Marketplace, Zillow, Apartments.com, Zumper and more, with typical rents for 885 US cities, one board for listings from anywhere, and listings people post here.';
@@ -51,7 +52,7 @@ const listingText = (row) => `${listings.KIND_TEXT[row.kind] || row.kind} in ${[
 /** Every public page: the site's own pages, then the active listings a crawler should read. */
 async function publicPages(s) {
     const static_ = [
-        { path: '/', changefreq: 'daily', priority: 1.0, title: 'Every rental site in one search · OpenVibe.Rent', text: 'One place to find and offer things to rent: apartments, rooms, houses, commercial space, parking and storage, and equipment. Listings are posted by people; OpenVibe handles no payments and no deposits.' },
+        { path: '/', changefreq: 'daily', priority: 1.0, title: HOME_META.rent.title, text: 'One place to find and offer things to rent: apartments, rooms, houses, commercial space, parking and storage, and equipment. Listings are posted by people; OpenVibe handles no payments and no deposits.' },
         { path: '/everywhere', changefreq: 'weekly', priority: 0.9, title: 'Search every rental site', text: 'One search across Craigslist, Facebook Marketplace, Zillow, Apartments.com, Zumper, Rent.com and more: apartments, houses, rooms, furnished stays, commercial space, parking, storage and cars.' },
         { path: '/housing', changefreq: 'daily', priority: 0.8, title: 'Affordable housing near you', text: 'Public housing, tax-credit (LIHTC) and HUD-assisted properties, and the authorities and counselling agencies to apply through, near a place — from U.S. Department of Housing and Urban Development open data (public domain).' },
         { path: '/listings', changefreq: 'hourly', priority: 0.9, title: 'Listings for rent', text: 'Search every active listing by kind, city, country, price and period, newest first.' },
