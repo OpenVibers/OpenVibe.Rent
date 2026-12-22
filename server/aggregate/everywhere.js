@@ -16,6 +16,8 @@
  * US places first (the owner's Q9); a place outside the US gets the sites that work worldwide.
  */
 
+const { geographyOf } = require('../housing/places');
+
 const KINDS = ['apartment', 'house', 'room', 'stay', 'commercial', 'parking', 'storage', 'vehicle'];
 const KIND_TEXT = {
     apartment: 'Apartments', house: 'Houses', room: 'Rooms and shares', stay: 'Furnished and monthly stays',
@@ -159,12 +161,14 @@ const SITES = [
 
 /**
  * The links for one place and filter set, in the catalog's order. `place.state` is a two-letter US state code (or
- * null), `place.country` a two-letter country code. A site that cannot serve the place is left out, never guessed.
+ * null), `place.country` a two-letter country code, `place.countryName` the country's name and `place.geography` the
+ * geocoder's answer (server/housing/places.js geographyOf). A site that cannot serve the place is left out, never
+ * guessed: the US-only sites need a place known to be in the United States, so a place with no country gets none.
  */
 function linksFor(place, { kind = 'apartment', maxPrice = null, minBeds = null } = {}) {
     if (!place || !place.city) return [];
     const k = KINDS.includes(kind) ? kind : 'apartment';
-    const inUs = (place.country || 'us') === 'us' && /^[A-Z]{2}$/.test(String(place.state || ''));
+    const inUs = geographyOf(place) === 'us' && /^[A-Z]{2}$/.test(String(place.state || ''));
     const f = { kind: k, maxPrice: positiveInt(maxPrice, 100000), minBeds: positiveInt(minBeds, 10) };
     const out = [];
     for (const site of SITES) {

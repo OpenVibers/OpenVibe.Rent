@@ -320,7 +320,7 @@ ${raw(showcase.cta({ title: 'Have something to rent out?', text: 'Post it in a m
             }
         }
         const label = place ? [place.city, place.state || (place.country_name || '')].filter(Boolean).join(', ') : null;
-        const links = place ? everywhere.linksFor({ city: place.city, state: place.state, country: place.country_code, postcode: place.postcode, lat: place.lat, lon: place.lon, countryName: place.country_name }, { kind: v.kind, maxPrice: v.max, minBeds: v.beds }) : [];
+        const links = place ? everywhere.linksFor({ city: place.city, state: place.state, country: place.country_code, postcode: place.postcode, lat: place.lat, lon: place.lon, countryName: place.country_name, geography: place.geography }, { kind: v.kind, maxPrice: v.max, minBeds: v.beds }) : [];
         const own = place && OWN_KIND[v.kind] ? `/listings?${listings.filtersToQuery({ kind: OWN_KIND[v.kind], city: place.city, max: v.max ? Number(v.max) || null : null })}` : null;
         const tab = (k) => `/everywhere?${new URLSearchParams({ q: v.q || '', kind: k, ...(v.max ? { max: v.max } : {}), ...(v.beds ? { beds: v.beds } : {}) })}`;
         const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -343,7 +343,7 @@ ${links.length ? html`<ul class="everywhere-sites">${links.map((l) => html`<li c
 </section>
 <section class="sc-sec" aria-labelledby="h-here"><h2 id="h-here">On ${SITE_NAME}</h2><ul class="everywhere-here">
 ${own ? html`<li><a href="${own}">Listings people posted here near ${place.city}</a></li>` : ''}
-${HUD_KINDS.has(v.kind) && (place.country_code || 'us') === 'us' ? html`<li><a href="/housing?${new URLSearchParams({ q: v.q })}">Affordable housing near ${place.city}</a>: public housing, tax-credit and HUD-assisted homes</li>` : ''}
+${HUD_KINDS.has(v.kind) && housingPlaces.geographyOf(place) === 'us' ? html`<li><a href="/housing?${new URLSearchParams({ q: v.q })}">Affordable housing near ${place.city}</a>: public housing, tax-credit and HUD-assisted homes</li>` : ''}
 <li><a href="/post">Post a listing</a> of your own</li></ul></section>` : ''}`,
         }, limited ? 429 : 200);
     }
@@ -493,9 +493,11 @@ ${problem ? notice(problem, 'warn') : ''}
 ${out ? html`<section class="housing-results">
 <h2 class="housing-where">${out.location.name || 'Around those coordinates'}</h2>
 ${areaPrices ? hpiCard(areaPrices) : ''}
-${out.in_us
+${out.geography === 'us'
         ? html`<p class="muted small">${out.counts.total} found in and around this area, nearest first. Call before you visit: waiting lists and availability change.</p>${housingResults(out)}`
-        : html`<p class="notice warn">HUD data covers the United States only.</p>`}
+        : out.geography === 'unknown'
+            ? html`<p class="notice warn">We could not tell which country this place is in, so no HUD data is shown. HUD data covers the United States only: add the state, or try a ZIP code.</p>`
+            : html`<p class="notice warn">HUD data covers the United States only.</p>`}
 </section>` : html`<p class="muted">Type a city, a ZIP code or an address above.</p>`}
 ${hudNote(out ? out.fetched_at : null)}`,
         }, limited ? 429 : 200);

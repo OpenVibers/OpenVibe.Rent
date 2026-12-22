@@ -22,10 +22,25 @@ const nominatimToronto = [{
     lat: '43.6534817', lon: '-79.3839347', display_name: 'Toronto, Ontario, Canada', boundingbox: ['43.58', '43.86', '-79.64', '-79.11'],
     address: { city: 'Toronto', state: 'Ontario', 'ISO3166-2-lvl4': 'CA-ON', country: 'Canada', country_code: 'ca' },
 }];
+// A geocode with a state named Georgia and no country at all: nobody said it is in the United States.
+const nominatimCountrylessGeorgia = [{
+    lat: '33.749', lon: '-84.388', display_name: 'Atlanta, Georgia', boundingbox: ['33.64', '33.89', '-84.55', '-84.29'],
+    address: { city: 'Atlanta', state: 'Georgia' },
+}];
+// A geocode that names the United States but sends no two-letter code: confirmed US.
+const nominatimUsNameOnly = [{
+    lat: '40.2338', lon: '-111.6585', display_name: 'Provo, Utah County, Utah, United States', boundingbox: ['40.18', '40.30', '-111.74', '-111.59'],
+    address: { city: 'Provo', state: 'Utah', 'ISO3166-2-lvl4': 'US-UT', postcode: '84601', country: 'United States' },
+}];
 const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const housingFetchImpl = async (url) => {
     const u = new URL(String(url));
-    if (u.pathname.endsWith('/search')) return json(/toronto/i.test(u.searchParams.get('q') || '') ? nominatimToronto : nominatimSlc);
+    if (u.pathname.endsWith('/search')) {
+        const name = u.searchParams.get('q') || '';
+        if (/atlanta/i.test(name)) return json(nominatimCountrylessGeorgia);
+        if (/provo/i.test(name)) return json(nominatimUsNameOnly);
+        return json(/toronto/i.test(name) ? nominatimToronto : nominatimSlc);
+    }
     return json({ features: [] });
 };
 
@@ -79,6 +94,17 @@ const housingFetchImpl = async (url) => {
         assert.deepStrictEqual(everywhere.linksFor({ city: null, state: 'UT' }, { kind: 'apartment' }), [], 'no city, no links');
     });
 
+    await check('the US-only sites need a place known to be in the US: no country is none of them, a US name is all of them', () => {
+        const usOnly = everywhere.SITES.filter((x) => x.us).map((x) => x.id);
+        const georgia = { city: 'Atlanta', state: 'GA', country: null, countryName: null };
+        assert.deepStrictEqual(ids(everywhere.linksFor(georgia, { kind: 'apartment' })), ['facebook'], 'a countryless Georgia gets the worldwide sites only');
+        assert.deepStrictEqual(ids(everywhere.linksFor({ ...georgia, geography: 'unknown' }, { kind: 'apartment' })), ['facebook']);
+        const nameOnly = { ...SLC, country: 'united states', countryName: 'United States' };
+        assert.deepStrictEqual(ids(everywhere.linksFor(nameOnly, { kind: 'apartment' })), ids(everywhere.linksFor(SLC, { kind: 'apartment' })), 'a US name with no code keeps every US site');
+        assert.ok(ids(everywhere.linksFor({ ...SLC, country: ' ', countryName: 'United States' }, { kind: 'apartment' })).includes('zillow'), 'a blank code does not hide the US name');
+        assert.ok(!ids(everywhere.linksFor({ ...SLC, country: '840', countryName: null }, { kind: 'apartment' })).some((id) => usOnly.includes(id)), 'a garbled code is not the US');
+    });
+
     await check('filters are bounded, an unknown kind is apartments, and every link is https', () => {
         const u = urls(everywhere.linksFor(SLC, { kind: 'boats', maxPrice: 'abc', minBeds: 99 }));
         assert.strictEqual(u.craigslist, 'https://www.craigslist.org/search/city/salt-lake-city-ut?cat=apa&postal=84111&radius=10');
@@ -111,6 +137,30 @@ const housingFetchImpl = async (url) => {
             assert.strictEqual(r.status, 200);
             assert.ok(r.text.includes('facebook.com/marketplace/toronto/propertyrentals'));
             assert.ok(!r.text.includes('craigslist.org') && !r.text.includes('href="/housing?q='));
+        });
+
+        await check('/everywhere and /api/v1/everywhere: one classification with /housing (countryless Georgia, US name only)', async () => {
+            const ga = await t.get('/everywhere?q=Atlanta&kind=apartment');
+            assert.strictEqual(ga.status, 200, ga.text.slice(0, 300));
+            assert.ok(ga.text.includes('facebook.com/marketplace/atlanta/propertyrentals'), 'the worldwide sites still open');
+            assert.ok(!ga.text.includes('craigslist.org') && !ga.text.includes('zillow.com'), 'no US-only site for a place of unknown country');
+            assert.ok(!ga.text.includes('href="/housing?q='), 'no HUD link either');
+            assert.ok(!ga.text.includes('near Atlanta, GA'), 'not labelled as the US state');
+            const gaApi = (await t.get('/api/v1/everywhere?q=Atlanta&kind=apartment')).json();
+            assert.deepStrictEqual([gaApi.place.geography, gaApi.place.country, gaApi.place.state], ['unknown', null, null]);
+            assert.deepStrictEqual(gaApi.sites.map((x) => x.id), ['facebook']);
+            const gaHousing = (await t.get('/api/v1/housing?q=Atlanta')).json();
+            assert.deepStrictEqual([gaHousing.geography, gaHousing.in_us], ['unknown', null], '/housing answers the same');
+
+            const provo = await t.get('/everywhere?q=Provo&kind=apartment');
+            assert.ok(provo.text.includes('Apartments near Provo, UT'));
+            assert.ok(provo.text.includes('href="https://www.zillow.com/provo-ut/rentals/"'), 'a confirmed US place keeps the US sites');
+            assert.ok(provo.text.includes('href="/housing?q=Provo"'), 'and the HUD link');
+            const provoApi = (await t.get('/api/v1/everywhere?q=Provo&kind=apartment')).json();
+            assert.deepStrictEqual([provoApi.place.geography, provoApi.place.country, provoApi.place.state], ['us', 'us', 'UT']);
+            assert.ok(provoApi.sites.some((x) => x.id === 'zillow'));
+            const provoHousing = (await t.get('/api/v1/housing?q=Provo')).json();
+            assert.deepStrictEqual([provoHousing.geography, provoHousing.in_us], ['us', true], '/housing answers the same');
         });
 
         await check('/api/v1/everywhere answers the place and the sites; bad input is a 422 problem', async () => {
