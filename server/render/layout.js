@@ -177,7 +177,8 @@ function send(res, status, o) {
     // A page rendered for a signed-in person names them in the account bar: never shared caches.
     const personal = o.viewer && o.viewer.kind === 'user';
     if (!res.get('Cache-Control')) res.set('Cache-Control', !personal && o.cache ? o.cache : cache.htmlHeaders({ private: true }));
-    res.set('Vary', 'Cookie');
+    const pathname = String(o.path || '/').split('?')[0];
+    res.set('Vary', pathname === '/' ? 'Cookie, Accept' : 'Cookie');
     // The Link header names the same twin as the head, query included, on the host the page is served from.
     const homes = o.site === 'homes';
     if ((homes ? HOMES_TWIN_PATH_RE : RENT_TWIN_PATH_RE).test(String(o.path || '/').split('?')[0]) && status !== 404) {

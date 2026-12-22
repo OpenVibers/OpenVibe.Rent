@@ -127,6 +127,59 @@ const page = (o) => String(renderPage({ config, index: true, viewer: { kind: 'an
         } finally { await th.close(); }
     });
 
+    await check('both home summaries appear in discovery and every anonymous Markdown form', async () => {
+        const t = await boot({ env: { RENT_HOMES_URL: 'https://openvibe.homes' } });
+        const cookie = t.signIn(t.network.addUser('seo_twin'));
+        const get = (host, path, { method = 'GET', accept = 'text/html', signed = false } = {}) => new Promise((resolve, reject) => {
+            const headers = { Host: host, Accept: accept, ...(signed ? { Cookie: cookie } : {}) };
+            const q = require('node:http').request(new URL(path, t.base), { method, headers }, (r) => {
+                const chunks = [];
+                r.on('data', (chunk) => chunks.push(chunk));
+                r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, text: Buffer.concat(chunks).toString('utf8') }));
+                r.on('error', reject);
+            });
+            q.on('error', reject);
+            q.end();
+        });
+        try {
+            for (const [host, title, desc, hero] of [
+                ['openvibe.rent', RENT_TITLE, RENT_DESC, 'Every rental site.'],
+                ['openvibe.homes', HOMES_TITLE, HOMES_DESC, 'Buying a home?'],
+            ]) {
+                const origin = `https://${host}`;
+                const short = await get(host, '/llms.txt');
+                assert.strictEqual(short.status, 200);
+                assert.ok(short.text.includes(`- [${title}](${origin}/index.md): ${desc}`), `${host} llms.txt home link`);
+                const full = await get(host, '/llms-full.txt');
+                assert.strictEqual(full.status, 200);
+                const fullLines = full.text.split('\n').map((line) => line.trim()).filter(Boolean);
+                const homeIndex = fullLines.indexOf(`### ${title}`);
+                assert.ok(homeIndex >= 0, `${host} llms-full home heading`);
+                assert.deepStrictEqual(fullLines.slice(homeIndex + 1, homeIndex + 3), [`URL: ${origin}/`, desc]);
+                const html = await get(host, '/');
+                assert.ok(html.headers.vary.split(/,\s*/i).some((v) => /^accept$/i.test(v)), `${host} HTML varies on Accept`);
+                for (const signed of [false, true]) {
+                    for (const [path, accept] of [['/index.md', 'text/html'], ['/?format=markdown', 'text/html'], ['/', 'text/markdown']]) {
+                        const md = await get(host, path, { accept, signed });
+                        assert.strictEqual(md.status, 200, `${host}${path} ${accept}`);
+                        assert.match(md.headers['content-type'], /^text\/markdown\b/);
+                        assert.ok(md.text.includes(`title: ${JSON.stringify(title)}`));
+                        assert.ok(md.text.includes(`canonical: ${JSON.stringify(`${origin}/`)}`));
+                        assert.ok(md.text.includes(`\n\n${desc}\n\n`), `${host}${path} home description`);
+                        assert.ok(md.text.includes(hero));
+                        assert.ok(!md.text.includes('Signed in as'));
+                        const head = await get(host, path, { method: 'HEAD', accept, signed });
+                        assert.strictEqual(head.status, 200);
+                        assert.strictEqual(head.text, '');
+                    }
+                }
+                const city = await get(host, '/in.md');
+                assert.strictEqual(city.status, 200);
+                assert.ok(!city.text.includes(desc), `${host} city twin keeps its own text`);
+            }
+        } finally { await t.close(); }
+    });
+
     if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
     console.log('\nall passed');
 })().catch((e) => { console.error(e); process.exit(1); });
