@@ -18,8 +18,17 @@ const DAY_MS = 86_400_000;
 /**
  * A write changed this listing: OpenVibe.Search syncs it shortly (server/search-index.js) and the AI screen reads it
  * again if its words changed (server/listings/screen.js); either may be absent in a test.
+ *
+ * Inside a transaction (a posting, service.js create) the listing is queued only once it commits, never before: a
+ * flush that ran in between would read from another connection, find no row, tombstone it or call it gone, and drop
+ * it, so a posting that answered success would reach neither Search nor the screen until a sweep. A transaction that
+ * rolls back queues nothing (openvibe-sdk/db afterCommit drops its hooks).
  */
-const touched = (s, id) => { if (s.search) s.search.touch(id); if (s.screen) s.screen.touch(id); };
+const queueTouched = (s, id) => { if (s.search) s.search.touch(id); if (s.screen) s.screen.touch(id); };
+const touched = (s, id) => {
+    if (s.db.inTransaction && s.db.inTransaction()) s.db.afterCommit(() => queueTouched(s, id));
+    else queueTouched(s, id);
+};
 
 /** The WHERE clause for a filter set. `exclude` leaves one dimension out — how the kind and country facets count. */
 function buildWhere(f, { exclude = [], sinceISO = null, nowISO = null } = {}) {
