@@ -24,6 +24,10 @@ const nominatimNoCountry = [{ place_id: 9, lat: '40.0', lon: '-100.0', display_n
 const nominatimBlankCode = [{ place_id: 10, lat: '47.6062', lon: '-122.3321', display_name: 'Seattle, Washington, United States', boundingbox: ['47.49', '47.73', '-122.44', '-122.22'], address: { city: 'Seattle', state: 'Washington', 'ISO3166-2-lvl4': 'US-WA', country: 'United States', country_code: '  ' } }];
 // A garbled country code (not two letters): no evidence of any country, so neither the US nor "outside the US".
 const nominatimGarbled = [{ place_id: 11, lat: '40.0', lon: '-100.0', display_name: 'Garbled Falls', boundingbox: ['39.9', '40.1', '-100.1', '-99.9'], address: { city: 'Garbled Falls', country_code: '840' } }];
+// A placeholder country (ISO's "ZZ", the name "Unknown"): it asserts no country, so the place is of unknown country.
+const nominatimPlaceholder = [{ place_id: 12, lat: '33.749', lon: '-84.388', display_name: 'Atlanta, Georgia, Unknown', boundingbox: ['33.64', '33.89', '-84.55', '-84.29'], address: { city: 'Atlanta', state: 'Georgia', 'ISO3166-2-lvl4': 'US-GA', country: 'Unknown', country_code: 'ZZ' } }];
+// A United States name with no coordinates: Number(null) is 0, but a missing position is no position at all.
+const nominatimNoPosition = [{ place_id: 13, lat: null, lon: '', display_name: 'Atlanta, Georgia, United States', boundingbox: ['33.64', '33.89', '-84.55', '-84.29'], address: { city: 'Atlanta', state: 'Georgia', 'ISO3166-2-lvl4': 'US-GA', country: 'United States' } }];
 const jsonResponse = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
 const def = (kind) => places.LAYERS.find((l) => l.kind === kind);
 const norm = (kind, fixture) => places.normalizeFeature(fixture.features[0], def(kind));
@@ -40,6 +44,8 @@ const mockFetch = async (url) => {
         if (/nowhere/i.test(q)) return jsonResponse(nominatimNoCountry);
         if (/blankcode/i.test(q)) return jsonResponse(nominatimBlankCode);
         if (/garbled/i.test(q)) return jsonResponse(nominatimGarbled);
+        if (/placeholder/i.test(q)) return jsonResponse(nominatimPlaceholder);
+        if (/nopos/i.test(q)) return jsonResponse(nominatimNoPosition);
         return jsonResponse(/toronto|montreal/i.test(q) ? nominatimCa : nominatimUs);
     }
     if (u.pathname.includes('/query')) {
@@ -64,7 +70,7 @@ const mockFetch = async (url) => {
     });
 
     await check('country evidence is normalised: a blank code never masks a US name, a garbled code is never "outside the US"', () => {
-        const of = (code, name) => places.countryOf({ code, name });
+        const of = (code, name) => { const r = places.countryOf({ code, name }); return { geography: r.geography, country_code: r.country_code }; };
         assert.deepStrictEqual(of('us', 'United States'), { geography: 'us', country_code: 'us' });
         assert.deepStrictEqual(of(' US ', null), { geography: 'us', country_code: 'us' });
         assert.deepStrictEqual(of('  ', 'United States'), { geography: 'us', country_code: 'us' }, 'a blank code is no evidence; the name decides');
@@ -93,6 +99,40 @@ const mockFetch = async (url) => {
         assert.deepStrictEqual([none.geography, none.country_code, none.state], ['unknown', null, null], 'a countryless "Georgia" is not the US state GA');
         const garbled = await places.geocodePlace(up({ city: 'Atlanta', state: 'Georgia', country_code: 'u-s' }), 'Atlanta');
         assert.deepStrictEqual([garbled.geography, garbled.country_code, garbled.state], ['unknown', null, null]);
+    });
+
+    await check('unverified-country: a placeholder country (ZZ, "Unknown") is unknown, never "outside the US", and asserts no country', async () => {
+        const of = (code, name) => places.countryOf({ code, name });
+        assert.deepStrictEqual(of('ZZ', 'Unknown'), { geography: 'unknown', country_code: null, country_name: null });
+        assert.deepStrictEqual(of('zz', null), { geography: 'unknown', country_code: null, country_name: null });
+        assert.deepStrictEqual(of('xx', 'Canada'), { geography: 'unknown', country_code: null, country_name: null }, 'an unassigned code is garbled evidence');
+        assert.deepStrictEqual(of(null, 'Unknown'), { geography: 'unknown', country_code: null, country_name: null });
+        assert.deepStrictEqual(of('', ' unknown  country '), { geography: 'unknown', country_code: null, country_name: null });
+        assert.deepStrictEqual(of(null, 'None'), { geography: 'unknown', country_code: null, country_name: null });
+        assert.deepStrictEqual(of(null, 'ZZ'), { geography: 'unknown', country_code: null, country_name: null }, 'a placeholder code given as the name');
+        // Controls: real countries keep their answer.
+        assert.deepStrictEqual(of('ca', 'Canada'), { geography: 'outside_us', country_code: 'ca', country_name: 'Canada' });
+        assert.deepStrictEqual(of(null, 'Canada'), { geography: 'outside_us', country_code: null, country_name: 'Canada' });
+        assert.deepStrictEqual(of('ge', 'Georgia'), { geography: 'outside_us', country_code: 'ge', country_name: 'Georgia' });
+        assert.deepStrictEqual(of('xk', 'Kosovo'), { geography: 'outside_us', country_code: 'xk', country_name: 'Kosovo' });
+        assert.deepStrictEqual(of('us', 'Unknown'), { geography: 'us', country_code: 'us', country_name: null }, 'a placeholder name is never shown');
+        assert.strictEqual(places.geographyOf({ country: 'zz', countryName: 'Unknown' }), 'unknown');
+        assert.strictEqual(places.geographyOf({ country_code: null, country_name: 'Unknown' }), 'unknown');
+        const up = { geocode: async () => ({ body: nominatimPlaceholder, fetched_at: 'now' }) };
+        const p = await places.geocodePlace(up, 'Atlanta');
+        assert.deepStrictEqual([p.geography, p.country_code, p.country_name, p.state], ['unknown', null, null, null], 'no country, no US state, no placeholder label');
+    });
+
+    await check('name-only-us-requires-position: a US name with a missing, blank or impossible coordinate is an unavailable location, never 0,0', async () => {
+        const up = (lat, lon) => ({ geocode: async () => ({ body: [{ lat, lon, display_name: 'Atlanta, Georgia, United States', address: { city: 'Atlanta', state: 'Georgia', country: 'United States' } }], fetched_at: 'now' }) });
+        for (const [lat, lon] of [[null, null], ['', ''], [undefined, '-84.39'], ['33.75', null], [' ', ' '], [false, false], [[], []], ['91', '-84.39'], ['33.75', '-181'], ['0x10', '1e400']]) {
+            await assert.rejects(places.geocodePlace(up(lat, lon), 'Atlanta'), (err) => err.code === 'housing.place.upstream' && /no coordinates/.test(err.message), `${JSON.stringify([lat, lon])} is no position`);
+        }
+        // Controls: real positions, including the edges and plain numbers, are kept.
+        const ok = await places.geocodePlace(up('33.75', '-84.39'), 'Atlanta');
+        assert.deepStrictEqual([ok.lat, ok.lon, ok.geography, ok.state], [33.75, -84.39, 'us', 'GA']);
+        const edge = await places.geocodePlace(up(-90, 180), 'Atlanta');
+        assert.deepStrictEqual([edge.lat, edge.lon], [-90, 180]);
     });
 
     // ── Unit: geocoding and bounding-box clipping ─────────────
@@ -326,6 +366,45 @@ const mockFetch = async (url) => {
             const page = await t.get('/housing?q=Garbled');
             assert.ok(page.text.includes('We could not tell which country this place is in'));
             assert.ok(!page.text.includes('HUD data covers the United States only.</p>'), 'not labelled as somewhere outside the US');
+        });
+
+        await check('unverified-country through both searches: a ZZ/"Unknown" place is unknown, gets no HUD data and no US sites', async () => {
+            const before = calls.length;
+            const api = await t.get('/api/v1/housing?q=Placeholder');
+            assert.strictEqual(api.status, 200, api.text.slice(0, 300));
+            const body = api.json();
+            assert.deepStrictEqual([body.geography, body.in_us, body.location.country_code, body.location.state], ['unknown', null, null, null]);
+            assert.ok(!calls.slice(before).some((u) => u.includes('/query')), 'no HUD query for a placeholder country');
+            const page = await t.get('/housing?q=Placeholder');
+            assert.ok(page.text.includes('We could not tell which country this place is in'));
+            assert.ok(!page.text.includes('HUD data covers the United States only.</p>'), 'not labelled as somewhere outside the US');
+
+            const ew = await t.get('/api/v1/everywhere?q=Placeholder&kind=stay');
+            assert.strictEqual(ew.status, 200, ew.text.slice(0, 300));
+            const e = ew.json();
+            assert.deepStrictEqual([e.place.geography, e.place.country, e.place.state], ['unknown', null, null]);
+            assert.ok(!e.sites.some((x) => /Unknown/.test(x.url)), 'no link built from the placeholder name');
+            const ewPage = await t.get('/everywhere?q=Placeholder');
+            assert.ok(!/near Atlanta, Unknown/.test(ewPage.text), 'the placeholder is never shown as the country');
+            assert.ok(!ewPage.text.includes('Affordable housing near Atlanta'), 'no HUD link for an unverified country');
+        });
+
+        await check('name-only-us-requires-position through both searches: no coordinates is an unavailable location, never a HUD search at 0,0', async () => {
+            const before = calls.length;
+            const api = await t.get('/api/v1/housing?q=Nopos');
+            assert.strictEqual(api.status, 502, api.text.slice(0, 300));
+            assert.strictEqual(api.json().code, 'housing.place.upstream');
+            assert.ok(!calls.slice(before).some((u) => u.includes('/query')), 'no HUD query without a position');
+            const page = await t.get('/housing?q=Nopos');
+            assert.strictEqual(page.status, 200);
+            assert.ok(page.text.includes('no coordinates for that place'));
+            assert.ok(!page.text.includes('found in and around this area'), 'no result count claimed');
+            const ew = await t.get('/api/v1/everywhere?q=Nopos');
+            assert.strictEqual(ew.status, 502);
+            assert.strictEqual(ew.json().code, 'housing.place.upstream');
+            const ewPage = await t.get('/everywhere?q=Nopos');
+            assert.ok(ewPage.text.includes('The place search is unavailable right now'));
+            assert.ok(!ewPage.text.includes('spothero.com'), 'no site opened at 0,0');
         });
 
         await check('an upstream failure is a clear state, never a 500', async () => {

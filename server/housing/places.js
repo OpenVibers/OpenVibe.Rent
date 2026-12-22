@@ -323,21 +323,47 @@ async function geocodePlace(upstream, q) {
     const g = await upstream.geocode(q, { limit: 1 });
     const hit = Array.isArray(g.body) ? g.body[0] : null;
     if (!hit) throw new UpstreamError('housing.place.not_found', `no place called “${String(q).slice(0, 80)}”; try a city and state, or a ZIP code`, { status: 404 });
-    const la = Number(hit.lat);
-    const lo = Number(hit.lon);
-    if (!Number.isFinite(la) || !Number.isFinite(lo)) throw new UpstreamError('housing.place.upstream', 'could not reach the place service right now (no coordinates for that place)');
+    // A missing, blank or out-of-range coordinate is no position: Number(null) and Number('') are 0, and a place at
+    // 0,0 would be searched (and, for a US name, sent to HUD) in the Gulf of Guinea.
+    const la = position(hit.lat, 90);
+    const lo = position(hit.lon, 180);
+    if (la == null || lo == null) throw new UpstreamError('housing.place.upstream', 'could not reach the place service right now (no coordinates for that place)');
     // The two pieces the FHFA House Price Index lookup matches on (server/housing/hpi.js): a city and the
     // two-letter state code. Nominatim (addressdetails=1) gives a US state as "ISO3166-2-lvl4": "US-CO" and
     // "state": "Colorado"; there is no state_code field (Rent#30 read one, so production never matched).
     // A state code is a US state only once the country is the United States: a "Georgia" with no country is not GA.
     const addr = hit.address || {};
-    const { geography, country_code: country } = countryOf({ code: addr.country_code, name: addr.country });
+    const { geography, country_code: country, country_name: countryName } = countryOf({ code: addr.country_code, name: addr.country });
     const city = str(addr.city) || str(addr.town) || str(addr.village) || str(addr.hamlet) || str(addr.municipality)
         || str(addr.county) || str(addr.suburb) || str(addr.city_district);
     const state = geography === 'us' ? usStateCode(addr) : null;
-    const countryName = typeof addr.country === 'string' ? str(addr.country) || null : null;
     return { name: hit.display_name || String(q), lat: la, lon: lo, from: 'geocode', geocoded_at: g.fetched_at, country_code: country, geography, bbox: parseBbox(hit.boundingbox), city, state, postcode: str(addr.postcode), country_name: countryName };
 }
+
+/** One coordinate: a finite number (or numeric text) within ±max; anything else (null, blank, NaN, 200) is null. */
+function position(v, max) {
+    if (typeof v === 'number') return Number.isFinite(v) && Math.abs(v) <= max ? v : null;
+    if (typeof v !== 'string' || !/^\s*[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?\s*$/.test(v)) return null;
+    const n = Number(v);
+    return Number.isFinite(n) && Math.abs(n) <= max ? n : null;
+}
+
+/**
+ * The ISO 3166-1 alpha-2 codes assigned to a country or territory, and XK (Kosovo, which OpenStreetMap uses). A
+ * two-letter code outside this list is a placeholder (ZZ "unknown", XX, AA, QM–QZ and the other user-assigned codes)
+ * or a typo: it names no country, so it is no evidence of one.
+ */
+const COUNTRY_CODES = new Set((
+    'ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bl bm bn bo bq br bs bt bv bw by bz '
+    + 'ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg eh er es et fi fj fk fm fo fr '
+    + 'ga gb gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it '
+    + 'je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly '
+    + 'ma mc md me mf mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om '
+    + 'pa pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sj sk sl sm sn so sr ss st sv sx sy sz '
+    + 'tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug um us uy uz va vc ve vg vi vn vu wf ws xk ye yt za zm zw'
+).split(' '));
+/** Words a geocoder or a data set writes where it has no country: never a country's name. */
+const PLACEHOLDER_NAME = /^(?:unknown|unknown (?:country|region|place|location)|unspecified|not (?:specified|available|applicable|known)|none|null|nil|undefined|other|no country|none given|tbd|tba|test|placeholder|international|worldwide|world|earth)$/;
 
 /** The country names Nominatim may give the United States when it sends a name but no two-letter code (dots dropped: U.S.A.). */
 const US_NAMES = new Set(['us', 'usa', 'united states', 'united states of america']);
@@ -347,10 +373,14 @@ const GEOGRAPHIES = new Set(['us', 'outside_us', 'unknown']);
 
 /**
  * The geocoder's country evidence (a code and a name, either possibly missing, blank or garbled) → one answer:
- * `{ geography, country_code }`. `geography` is 'us' when the evidence says the United States, 'outside_us' when it
- * names another country, 'unknown' otherwise; `country_code` is a two-letter code ('us' for a US name) or null.
+ * `{ geography, country_code, country_name }`. `geography` is 'us' when the evidence says the United States,
+ * 'outside_us' when it names another country, 'unknown' otherwise; `country_code` is an assigned two-letter code
+ * ('us' for a US name) or null; `country_name` is the name as given, or null when it asserts no country or the
+ * geography is unknown (a label never shows a country nobody verified).
  *
- *   - a two-letter code decides;
+ *   - an assigned two-letter code decides;
+ *   - a placeholder code (ZZ, XX, any code no country holds) is garbled evidence: unknown, whatever the name says;
+ *   - a placeholder name ("Unknown", "None", "N/A") is no name;
  *   - a blank code is no evidence, so the name decides: a US name is the United States, another country's name is
  *     outside it;
  *   - a code that is not two letters (and not a US name) is garbled evidence: unknown, whatever the name says;
@@ -359,13 +389,18 @@ const GEOGRAPHIES = new Set(['us', 'outside_us', 'unknown']);
  * An unknown country is never counted as the United States, nor as somewhere else: nobody verified either.
  */
 function countryOf({ code = null, name = null } = {}) {
+    const given = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+    const n = given.toLowerCase();
+    // A name that is a country's real name, or null: a placeholder, a bare code or garbled text names no country.
+    const realName = given && COUNTRY_NAME.test(n) && !PLACEHOLDER_NAME.test(n) && !/^[a-z]{2}$/.test(n) ? given : null;
+    const answer = (geography, countryCode) => ({ geography, country_code: countryCode, country_name: geography === 'unknown' ? null : realName });
     const c = code == null ? '' : typeof code === 'string' ? code.trim().replace(/\s+/g, ' ').toLowerCase() : '\u0000';
-    if (/^[a-z]{2}$/.test(c)) return { geography: c === 'us' ? 'us' : 'outside_us', country_code: c };
-    if (c) return US_NAMES.has(c.replace(/\./g, '')) ? { geography: 'us', country_code: 'us' } : { geography: 'unknown', country_code: null };
-    const n = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').toLowerCase() : '';
-    if (US_NAMES.has(n.replace(/\./g, ''))) return { geography: 'us', country_code: 'us' };
-    if (COUNTRY_NAME.test(n)) return { geography: 'outside_us', country_code: null };
-    return { geography: 'unknown', country_code: null };
+    if (/^[a-z]{2}$/.test(c)) return COUNTRY_CODES.has(c) ? answer(c === 'us' ? 'us' : 'outside_us', c) : answer('unknown', null);
+    if (c) return US_NAMES.has(c.replace(/\./g, '')) ? answer('us', 'us') : answer('unknown', null);
+    if (US_NAMES.has(n.replace(/\./g, ''))) return answer('us', 'us');
+    if (/^[a-z]{2}$/.test(n)) return COUNTRY_CODES.has(n) ? answer(n === 'us' ? 'us' : 'outside_us', n) : answer('unknown', null);
+    if (realName) return answer('outside_us', null);
+    return answer('unknown', null);
 }
 
 /**
