@@ -326,30 +326,60 @@ async function geocodePlace(upstream, q) {
     const la = Number(hit.lat);
     const lo = Number(hit.lon);
     if (!Number.isFinite(la) || !Number.isFinite(lo)) throw new UpstreamError('housing.place.upstream', 'could not reach the place service right now (no coordinates for that place)');
-    const country = hit.address && (hit.address.country_code || hit.address.country)
-        ? String(hit.address.country_code || hit.address.country).toLowerCase() : null;
     // The two pieces the FHFA House Price Index lookup matches on (server/housing/hpi.js): a city and the
     // two-letter state code. Nominatim (addressdetails=1) gives a US state as "ISO3166-2-lvl4": "US-CO" and
     // "state": "Colorado"; there is no state_code field (Rent#30 read one, so production never matched).
+    // A state code is a US state only once the country is the United States: a "Georgia" with no country is not GA.
     const addr = hit.address || {};
+    const { geography, country_code: country } = countryOf({ code: addr.country_code, name: addr.country });
     const city = str(addr.city) || str(addr.town) || str(addr.village) || str(addr.hamlet) || str(addr.municipality)
         || str(addr.county) || str(addr.suburb) || str(addr.city_district);
-    const state = usStateCode(addr);
-    return { name: hit.display_name || String(q), lat: la, lon: lo, from: 'geocode', geocoded_at: g.fetched_at, country_code: country, bbox: parseBbox(hit.boundingbox), city, state, postcode: str(addr.postcode), country_name: str(addr.country) };
+    const state = geography === 'us' ? usStateCode(addr) : null;
+    const countryName = typeof addr.country === 'string' ? str(addr.country) || null : null;
+    return { name: hit.display_name || String(q), lat: la, lon: lo, from: 'geocode', geocoded_at: g.fetched_at, country_code: country, geography, bbox: parseBbox(hit.boundingbox), city, state, postcode: str(addr.postcode), country_name: countryName };
 }
 
-/** The country names Nominatim may give the United States when it sends a name but no two-letter code. */
+/** The country names Nominatim may give the United States when it sends a name but no two-letter code (dots dropped: U.S.A.). */
 const US_NAMES = new Set(['us', 'usa', 'united states', 'united states of america']);
+/** A country name as a geocoder writes one: letters first, then letters, marks, spaces and light punctuation. */
+const COUNTRY_NAME = /^\p{L}[\p{L}\p{M} .,'’()-]{1,79}$/u;
+const GEOGRAPHIES = new Set(['us', 'outside_us', 'unknown']);
 
 /**
- * Where a geocoded place stands for US-only data (HUD, FHFA): 'us' when the geocoder said the United States,
- * 'outside_us' when it named another country, 'unknown' when it named no country at all. An unknown country is
- * never counted as the United States: the data would claim coverage nobody verified.
+ * The geocoder's country evidence (a code and a name, either possibly missing, blank or garbled) → one answer:
+ * `{ geography, country_code }`. `geography` is 'us' when the evidence says the United States, 'outside_us' when it
+ * names another country, 'unknown' otherwise; `country_code` is a two-letter code ('us' for a US name) or null.
+ *
+ *   - a two-letter code decides;
+ *   - a blank code is no evidence, so the name decides: a US name is the United States, another country's name is
+ *     outside it;
+ *   - a code that is not two letters (and not a US name) is garbled evidence: unknown, whatever the name says;
+ *   - a missing or garbled name with no code: unknown.
+ *
+ * An unknown country is never counted as the United States, nor as somewhere else: nobody verified either.
+ */
+function countryOf({ code = null, name = null } = {}) {
+    const c = code == null ? '' : typeof code === 'string' ? code.trim().replace(/\s+/g, ' ').toLowerCase() : '\u0000';
+    if (/^[a-z]{2}$/.test(c)) return { geography: c === 'us' ? 'us' : 'outside_us', country_code: c };
+    if (c) return US_NAMES.has(c.replace(/\./g, '')) ? { geography: 'us', country_code: 'us' } : { geography: 'unknown', country_code: null };
+    const n = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+    if (US_NAMES.has(n.replace(/\./g, ''))) return { geography: 'us', country_code: 'us' };
+    if (COUNTRY_NAME.test(n)) return { geography: 'outside_us', country_code: null };
+    return { geography: 'unknown', country_code: null };
+}
+
+/**
+ * Where a place stands for US-only data and US-only sites (HUD, FHFA, the US rental sites): 'us', 'outside_us' or
+ * 'unknown'. A geocoded place carries its `geography` (from geocodePlace); any other place is classified from its
+ * country code (`country_code` or `country`) and name (`country_name` or `countryName`) by countryOf. The one
+ * classification behind /housing, /everywhere and the Homes search.
  */
 function geographyOf(place) {
-    const c = place && place.country_code != null ? String(place.country_code).trim().toLowerCase() : '';
-    if (!c) return 'unknown';
-    return US_NAMES.has(c) ? 'us' : 'outside_us';
+    if (!place) return 'unknown';
+    if (GEOGRAPHIES.has(place.geography)) return place.geography;
+    const code = place.country_code !== undefined ? place.country_code : place.country;
+    const name = place.country_name !== undefined ? place.country_name : place.countryName;
+    return countryOf({ code, name }).geography;
 }
 
 /** The `in_us` answer for each geography: true, false, or null when nobody knows. */
@@ -421,6 +451,6 @@ async function searchPlaces(upstream, { q = null, kinds = null } = {}, config) {
 }
 
 module.exports = {
-    searchPlaces, geocodePlace, geographyOf, haversineKm, envelopeFor, parseBbox, normalizeFeature, toResult, elementsToResults, safeUrl,
+    searchPlaces, geocodePlace, countryOf, geographyOf, haversineKm, envelopeFor, parseBbox, normalizeFeature, toResult, elementsToResults, safeUrl,
     LAYERS, KINDS, KIND_TEXT, KIND_DESCRIPTIONS, ATTRIBUTION, SOURCE, UpstreamError,
 };

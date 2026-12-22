@@ -75,11 +75,11 @@ function createApi(ctx) {
             throw err;
         });
         if (!place) return undefined;
-        const sites = everywhere.linksFor({ city: place.city, state: place.state, country: place.country_code, postcode: place.postcode, lat: place.lat, lon: place.lon, countryName: place.country_name },
+        const sites = everywhere.linksFor({ city: place.city, state: place.state, country: place.country_code, postcode: place.postcode, lat: place.lat, lon: place.lon, countryName: place.country_name, geography: place.geography },
             { kind, maxPrice: one(req.query.max_price), minBeds: one(req.query.min_beds) });
         res.set('Cache-Control', 'public, max-age=300');
         return res.json({
-            place: { name: place.name, city: place.city, state: place.state, country: place.country_code, lat: place.lat, lon: place.lon },
+            place: { name: place.name, city: place.city, state: place.state, country: place.country_code, geography: place.geography, lat: place.lat, lon: place.lon },
             kind, sites,
         });
     });
