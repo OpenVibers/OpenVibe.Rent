@@ -338,6 +338,23 @@ async function geocodePlace(upstream, q) {
     return { name: hit.display_name || String(q), lat: la, lon: lo, from: 'geocode', geocoded_at: g.fetched_at, country_code: country, bbox: parseBbox(hit.boundingbox), city, state, postcode: str(addr.postcode), country_name: str(addr.country) };
 }
 
+/** The country names Nominatim may give the United States when it sends a name but no two-letter code. */
+const US_NAMES = new Set(['us', 'usa', 'united states', 'united states of america']);
+
+/**
+ * Where a geocoded place stands for US-only data (HUD, FHFA): 'us' when the geocoder said the United States,
+ * 'outside_us' when it named another country, 'unknown' when it named no country at all. An unknown country is
+ * never counted as the United States: the data would claim coverage nobody verified.
+ */
+function geographyOf(place) {
+    const c = place && place.country_code != null ? String(place.country_code).trim().toLowerCase() : '';
+    if (!c) return 'unknown';
+    return US_NAMES.has(c) ? 'us' : 'outside_us';
+}
+
+/** The `in_us` answer for each geography: true, false, or null when nobody knows. */
+const IN_US = { us: true, outside_us: false, unknown: null };
+
 /**
  * The place search behind both the API and the pages.
  *
@@ -346,7 +363,8 @@ async function geocodePlace(upstream, q) {
  * A name (q) is geocoded with Nominatim, once, and cached; each layer's area query is cached too. Throws
  * UpstreamError (housing.place.invalid on bad input, housing.place.not_found when no place matches,
  * housing.place.upstream when Nominatim or HUD cannot be reached). A place outside the United States answers
- * `in_us: false` and no results — never an error, because the geocode itself succeeded.
+ * `geography: 'outside_us'`, `in_us: false` and no results; a place whose country the geocoder did not name answers
+ * `geography: 'unknown'`, `in_us: null` and no results. Neither is an error, because the geocode itself succeeded.
  */
 async function searchPlaces(upstream, { q = null, kinds = null } = {}, config) {
     const raw = kinds == null || kinds === '' ? KINDS : String(kinds).split(',').map((x) => x.trim()).filter(Boolean);
@@ -364,11 +382,13 @@ async function searchPlaces(upstream, { q = null, kinds = null } = {}, config) {
 
     const maxKm = (config && config.housing && config.housing.maxBoxKm) || 50;
     const box = envelopeFor(place, maxKm);
-    const inUs = place.country_code == null || place.country_code === 'us';
+    const geography = geographyOf(place);
+    const inUs = geography === 'us';
 
     const out = {
         location: { name: place.name, lat: place.lat, lon: place.lon, from: place.from, geocoded_at: place.geocoded_at, country_code: place.country_code, city: place.city, state: place.state },
-        in_us: inUs,
+        geography,
+        in_us: IN_US[geography],
         box,
         kinds: requested,
         results: [],
@@ -401,6 +421,6 @@ async function searchPlaces(upstream, { q = null, kinds = null } = {}, config) {
 }
 
 module.exports = {
-    searchPlaces, geocodePlace, haversineKm, envelopeFor, parseBbox, normalizeFeature, toResult, elementsToResults, safeUrl,
+    searchPlaces, geocodePlace, geographyOf, haversineKm, envelopeFor, parseBbox, normalizeFeature, toResult, elementsToResults, safeUrl,
     LAYERS, KINDS, KIND_TEXT, KIND_DESCRIPTIONS, ATTRIBUTION, SOURCE, UpstreamError,
 };

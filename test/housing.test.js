@@ -18,6 +18,8 @@ const mf = require('./fixtures/housing/multifamily.json');
 const pha = require('./fixtures/housing/housing-authority.json');
 const counsel = require('./fixtures/housing/counseling.json');
 
+// A geocode that found a place but named no country (no country_code, no country): an unknown geography.
+const nominatimNoCountry = [{ place_id: 9, lat: '40.0', lon: '-100.0', display_name: 'Nowhere Junction', boundingbox: ['39.9', '40.1', '-100.1', '-99.9'], address: { city: 'Nowhere Junction' } }];
 const jsonResponse = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
 const def = (kind) => places.LAYERS.find((l) => l.kind === kind);
 const norm = (kind, fixture) => places.normalizeFeature(fixture.features[0], def(kind));
@@ -31,6 +33,7 @@ const mockFetch = async (url) => {
         const q = u.searchParams.get('q') || '';
         if (/fail/i.test(q)) return jsonResponse({ error: 'boom' }, 500);
         if (/seattle/i.test(q)) return jsonResponse(nominatimSeattle);
+        if (/nowhere/i.test(q)) return jsonResponse(nominatimNoCountry);
         return jsonResponse(/toronto|montreal/i.test(q) ? nominatimCa : nominatimUs);
     }
     if (u.pathname.includes('/query')) {
@@ -45,6 +48,15 @@ const mockFetch = async (url) => {
 };
 
 (async () => {
+    await check('geography: US, another country and no country stay three distinct answers', () => {
+        assert.strictEqual(places.geographyOf({ country_code: 'us' }), 'us');
+        assert.strictEqual(places.geographyOf({ country_code: 'united states' }), 'us');
+        assert.strictEqual(places.geographyOf({ country_code: 'ca' }), 'outside_us');
+        assert.strictEqual(places.geographyOf({ country_code: null }), 'unknown');
+        assert.strictEqual(places.geographyOf({ country_code: '' }), 'unknown');
+        assert.strictEqual(places.geographyOf({}), 'unknown');
+    });
+
     // ── Unit: geocoding and bounding-box clipping ─────────────
     await check('bounding-box: a small place keeps its own box', () => {
         const box = places.envelopeFor({ lat: 38.9, lon: -77.0, bbox: [38.8, 39.0, -77.1, -76.9] }, 50);
@@ -192,6 +204,7 @@ const mockFetch = async (url) => {
             assert.match(r.headers.get('cache-control') || '', /public, max-age=\d+/);
             const body = r.json();
             assert.strictEqual(body.in_us, true);
+            assert.strictEqual(body.geography, 'us');
             assert.strictEqual(body.location.name, 'Washington, District of Columbia, United States');
             assert.deepStrictEqual(body.kinds, places.KINDS);
             assert.strictEqual(body.counts.total, 5);
@@ -227,6 +240,7 @@ const mockFetch = async (url) => {
             assert.strictEqual(api.status, 200);
             const body = api.json();
             assert.strictEqual(body.in_us, false);
+            assert.strictEqual(body.geography, 'outside_us');
             assert.deepStrictEqual(body.results, []);
             assert.strictEqual(body.counts.total, 0);
             assert.ok(!calls.slice(before).some((u) => u.includes('/query')), 'no HUD query for a non-US place');
@@ -234,6 +248,30 @@ const mockFetch = async (url) => {
             const page = await t.get('/housing?q=Toronto');
             assert.strictEqual(page.status, 200);
             assert.ok(page.text.includes('HUD data covers the United States only'));
+        });
+
+        await check('a place with no country is unknown, never counted as the United States, and never sent to HUD', async () => {
+            const before = calls.length;
+            const api = await t.get('/api/v1/housing?q=Nowhere');
+            assert.strictEqual(api.status, 200, api.text.slice(0, 300));
+            const body = api.json();
+            assert.strictEqual(body.geography, 'unknown');
+            assert.strictEqual(body.in_us, null);
+            assert.deepStrictEqual(body.results, []);
+            assert.strictEqual(body.counts.total, 0);
+            assert.strictEqual(body.area_prices, null);
+            assert.ok(!calls.slice(before).some((u) => u.includes('/query')), 'no HUD query for a place of unknown country');
+
+            const page = await t.get('/housing?q=Nowhere');
+            assert.strictEqual(page.status, 200);
+            assert.ok(page.text.includes('We could not tell which country this place is in'));
+            assert.ok(!page.text.includes('found in and around this area'), 'no result count claimed');
+
+            const ew = await t.get('/everywhere?q=Nowhere');
+            assert.strictEqual(ew.status, 200);
+            assert.ok(!ew.text.includes('Affordable housing near Nowhere Junction'), 'no HUD link for a place of unknown country');
+            const ewUs = await t.get('/everywhere?q=Seattle');
+            assert.ok(ewUs.text.includes('Affordable housing near'), 'a verified US place still links to HUD data');
         });
 
         await check('an upstream failure is a clear state, never a 500', async () => {
