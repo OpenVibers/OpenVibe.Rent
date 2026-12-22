@@ -33,6 +33,14 @@ const jsonRes = (body, ok = true, status = 200) => ({ ok, status, json: async ()
     assert.ok(cleanTerm({ ...TERMS.terms[0], aliases: Array.from({ length: 40 }, (_, i) => `Alias ${i}`) }).aliases.length <= 32, 'aliases are capped');
     assert.ok(cleanTerm({ ...TERMS.terms[0], label: 'X'.repeat(300) }).label.length <= 200, 'labels are bounded');
 
+    // URL destinations survive byte-for-byte; unusable https targets and overlong URLs are refused, not truncated.
+    for (const bad of ['https://', 'https:///path', 'https://user:pass@openvibe.live/', 'https://openvibe.live/a b', 'https://openvibe.live/a\nb']) {
+        assert.equal(cleanTerm({ label: 'Bad', url: bad }), null, `refused ${JSON.stringify(bad)}`);
+    }
+    const exact = 'https://openvibe.live/watch?x=1#frag';
+    assert.equal(cleanTerm({ label: 'Exact', url: exact }).url, exact, 'destination preserved exactly');
+    assert.equal(cleanTerm({ label: 'Long', url: `https://openvibe.live/${'a'.repeat(600)}` }), null, 'overlong URL refused instead of truncated');
+
     // Client: TTL cache, stale-on-error, propagate-with-nothing.
     let now = 1000000;
     let calls = 0;
@@ -52,6 +60,43 @@ const jsonRes = (body, ok = true, status = 200) => ({ ok, status, json: async ()
     fail = true;
     now += 61000;
     assert.equal((await client.list()).terms.length, 2, 'failed refresh serves the last good entry');
+    // A non-empty malformed refresh is a failure (keeps the good entry); a genuine empty registry updates it.
+    let victim = TERMS;
+    const guarded = createGlossaryClient({
+        networkUrl: 'https://network.test', ttlMs: 0, now: () => 5000,
+        fetchImpl: async () => jsonRes(victim),
+    });
+    assert.equal((await guarded.list()).version, TERMS.version);
+    victim = { version: 'bad', terms: [{ label: 'No url', url: 'http://openvibe.live/' }, null, 'x'] };
+    assert.equal((await guarded.list()).version, TERMS.version, 'all-malformed refresh keeps last good data');
+    victim = { version: 'empty', terms: [] };
+    const genuine = await guarded.list();
+    assert.equal(genuine.version, 'empty');
+    assert.deepStrictEqual(genuine.terms, [], 'genuine empty registry is accepted');
+
+    // Overlapping refreshes: the older request never overwrites the newer one, in either completion order.
+    const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+    const overlap = (resolvers) => {
+        let i = 0;
+        return createGlossaryClient({ networkUrl: 'https://network.test', ttlMs: 60000, now: () => 1000, fetchImpl: async () => jsonRes(await resolvers[i++].promise) });
+    };
+    const d1 = deferred(); const d2 = deferred();
+    const c1 = overlap([d1, d2]);
+    const first1 = c1.list(); const first2 = c1.list();
+    d2.resolve({ version: 'new', terms: [TERMS.terms[0]] });
+    await first2;
+    d1.resolve({ version: 'old', terms: [TERMS.terms[1]] });
+    await first1;
+    assert.equal((await c1.list()).version, 'new', 'newer completion first stays final when older later resolves');
+    const e1 = deferred(); const e2 = deferred();
+    const c2 = overlap([e1, e2]);
+    const older = c2.list(); const newer = c2.list();
+    e1.resolve({ version: 'old2', terms: [TERMS.terms[0]] });
+    await older;
+    e2.resolve({ version: 'new2', terms: [TERMS.terms[1]] });
+    await newer;
+    assert.equal((await c2.list()).version, 'new2', 'older completion first is superseded by newer');
+
     const empty = createGlossaryClient({ networkUrl: 'https://network.test', fetchImpl: async () => { throw new Error('down'); } });
     await assert.rejects(empty.list(), /down/);
     const badStatus = createGlossaryClient({ networkUrl: 'https://network.test', fetchImpl: async () => jsonRes({}, false, 503) });

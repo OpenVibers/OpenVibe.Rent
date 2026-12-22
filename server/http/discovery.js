@@ -58,6 +58,7 @@ async function publicPages(s) {
         { path: '/in', changefreq: 'monthly', priority: 0.8, title: 'Rent by city', text: `What rent usually costs in ${cities.cities.length} US cities, by number of bedrooms (Census Bureau ACS), with every rental site's search for each city.` },
         { path: '/fair', changefreq: 'monthly', priority: 0.7, title: 'Is this rent fair?', text: 'Check a monthly rent from any site against the middle rent for that size in the city, from the Census Bureau.' },
         { path: '/safety', changefreq: 'monthly', priority: 0.6, title: 'Renting safely', text: 'Never pay or send a deposit before you have seen the place and signed an agreement. OpenVibe does not handle payments for listings.' },
+        { path: '/glossary', changefreq: 'weekly', priority: 0.6, title: 'Glossary', text: 'Every term OpenVibe links to — sites, concepts, products, services and features — from the network registry, each linking to its best page.' },
         // /post is a form behind sign-in and robots.txt disallows it, so it is deliberately not a sitemap page.
         { path: '/updates', changefreq: 'daily', priority: 0.5, title: `What shipped on ${SITE_NAME}`, text: 'This site\'s update log, from the network changelog feed.' },
     ];
@@ -142,6 +143,7 @@ function createDiscoveryRoutes(ctx) {
                     { title: 'Affordable housing', url: abs('/housing'), note: 'public housing, LIHTC and HUD-assisted properties, and where to apply, near you' },
                     { title: 'Listings', url: abs('/listings'), note: 'search by kind, city, country, price and period' },
                     { title: 'Renting safely', url: abs('/safety'), note: 'the rules, including the one about deposits' },
+                    { title: 'Glossary', url: abs('/glossary'), note: 'every term OpenVibe links to, from the network registry' },
                 ] },
                 // A JSON API is what an agent came for, not something to skip (AGT-5 review).
                 { title: 'API', links: [

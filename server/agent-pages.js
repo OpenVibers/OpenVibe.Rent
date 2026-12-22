@@ -7,7 +7,7 @@
 // cannot drift from the page a browser gets and never carries a signed-in person's view. A page behind a person
 // (posting, a listing's edit form, the board, saved searches, the staff queue) or a missing listing has no twin.
 // /in (the cities and a city's pages) and /fair (fair-housing rights) since 11-03: llms.txt listed them as HTML pages.
-const RENT_TWIN_PATH_RE = /^\/(?:everywhere|fair|housing|in(?:\/[^/]+(?:\/[^/]+)?)?|listings(?:\/[^/]+)?|safety|updates)?$/;
+const RENT_TWIN_PATH_RE = /^\/(?:everywhere|fair|glossary|housing|in(?:\/[^/]+(?:\/[^/]+)?)?|listings(?:\/[^/]+)?|safety|updates)?$/;
 const HOMES_TWIN_PATH_RE = /^\/(?:search|records|mortgage|updates|in(?:\/[^/]+(?:\/[^/]+)?)?)?$/;
 
 /** A request as an anonymous browser makes it: no session, no cookies. */
@@ -47,12 +47,19 @@ function captureResponse() {
     };
 }
 
-function createAgentPages({ router, host, site }) {
+function createAgentPages({ router, host, site, config = null, glossary = null }) {
     const twinPathRe = site === 'homes' ? HOMES_TWIN_PATH_RE : RENT_TWIN_PATH_RE;
 
     async function renderPublicPage(path, { query } = {}) {
         const p = String(path || '/').replace(/\/+$/, '') || '/';
         if (!twinPathRe.test(p)) return null;
+        if (site !== 'homes' && p === '/glossary' && typeof glossary === 'function') {
+            // Same page builder and registry cache as the HTML route; a cold outage throws GlossaryUnavailable so
+            // the agent-layer's error handler answers 503 Markdown instead of a missing-twin 404.
+            const o = await glossary();
+            const { renderPage } = require('./render/layout');
+            return { html: renderPage({ ...o, viewer: { kind: 'anonymous' }, config, path: '/glossary' }) };
+        }
         const req = anonymousRequest(p, query, host);
         req.viewer = { kind: 'anonymous' };
         const res = captureResponse();

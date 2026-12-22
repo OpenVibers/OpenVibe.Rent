@@ -14,6 +14,7 @@
  * assets, the API mount, the 404 and the error handler) stays.
  */
 const path = require('path');
+const { GlossaryUnavailable } = require('./glossary');
 const express = require('express');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
@@ -235,10 +236,28 @@ async function createApp(opts = {}) {
     {
         const agentLayer = require('openvibe-shared/agent-layer');
         const agentPages = require('./agent-pages');
-        const agentRouter = (descriptor, router, site, host) => {
+        const agentRouter = (descriptor, router, site, host, extra = {}) => {
             const layer = express.Router();
-            agentLayer.mount(layer, { descriptor, render: agentPages.createAgentPages({ router, site, host }).renderPublicPage });
+            agentLayer.mount(layer, { descriptor, render: agentPages.createAgentPages({ router, site, host, config, glossary: extra.glossary || null }).renderPublicPage });
+            layer.use((err, req, res, next) => {
+                if (!(err instanceof GlossaryUnavailable)) return next(err);
+                // A cold registry outage is a 503 in the Markdown twin too, not a missing-twin 404.
+                res.status(503).type('text/markdown').set({
+                    'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Retry-After': '30',
+                }).send('# Glossary unavailable\n\nThe network term registry could not be read just now. Please try again in a few minutes.\n');
+            });
+            const isGlossary = (req) => site === 'rent' && (req.method === 'GET' || req.method === 'HEAD') && /^\/glossary(?:\.md)?\/?$/.test(req.path);
             return (req, res, next) => {
+                if (isGlossary(req)) {
+                    res.vary('Accept');
+                    res.vary('Cookie');
+                    res.vary('Authorization');
+                    const url = new URL(req.url, 'http://localhost');
+                    if (req.path.endsWith('/')) return res.redirect(308, req.path.slice(0, -1) + url.search);
+                    const named = req.path === '/glossary.md' || url.searchParams.get('format') === 'markdown';
+                    if (named || req.accepts(['html', 'text/markdown']) === 'text/markdown') return layer(req, res, next);
+                    return next();
+                }
                 if (req.path === '/.well-known/agent.json') return layer(req, res, next);
                 const p = String(req.path || '');
                 if (p.endsWith('.md') || (req.query && req.query.format === 'markdown')
@@ -247,9 +266,8 @@ async function createApp(opts = {}) {
             };
         };
         const homesAgent = agentRouter(require('./agent-descriptor.homes'), homesRoutes, 'homes', homesHost);
-        const rentAgent = agentRouter(require('./agent-descriptor'), pageRoutes, 'rent', new URL(config.baseUrl).hostname);
-        app.use((req, res, next) => (req.hostname === homesHost ? homesAgent(req, res, next) : next()));
-        app.use(rentAgent);
+        const rentAgent = agentRouter(require('./agent-descriptor'), pageRoutes, 'rent', new URL(config.baseUrl).hostname, { glossary: pageRoutes.glossaryDocument });
+        app.use((req, res, next) => (req.hostname === homesHost ? homesAgent(req, res, next) : rentAgent(req, res, next)));
     }
     app.use((req, res, next) => (req.hostname === homesHost ? homesRoutes(req, res, next) : next()));
     app.use(pageRoutes);

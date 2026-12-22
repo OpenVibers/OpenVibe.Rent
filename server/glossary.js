@@ -12,6 +12,7 @@ const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_TERMS = 5000;
 const MAX_ALIASES = 32;
 const LIMITS = { id: 120, label: 200, url: 500, summary: 1200, site: 120, kind: 40, alias: 200 };
+class GlossaryUnavailable extends Error {}
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function readJsonBounded(res, maxBytes) {
@@ -49,10 +50,15 @@ async function readJsonBounded(res, maxBytes) {
 }
 
 function cleanTerm(t) {
-    if (!t || typeof t !== 'object') return null;
+    if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
     const label = typeof t.label === 'string' ? t.label.trim().slice(0, LIMITS.label) : '';
-    const url = typeof t.url === 'string' ? t.url.trim().slice(0, LIMITS.url) : '';
-    if (!label || !HTTPS.test(url)) return null;
+    const url = typeof t.url === 'string' ? t.url.trim() : '';
+    if (!label || !url || url.length > LIMITS.url || !HTTPS.test(url)) return null;
+    if (!/^https:\/\/[^/?#\s]/.test(url)) return null;
+    if (/[\s"<>\\\x00-\x1f\x7f]/.test(url)) return null;
+    let parsed;
+    try { parsed = new URL(url); } catch { return null; }
+    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return null;
     return {
         id: typeof t.id === 'string' ? t.id.slice(0, LIMITS.id) : '',
         label,
@@ -66,8 +72,11 @@ function cleanTerm(t) {
 
 function createGlossaryClient({ networkUrl, fetchImpl = null, ttlMs = 10 * 60 * 1000, timeoutMs = 5000, now = Date.now } = {}) {
     let cache = null; // { at, version, terms }
+    let generation = 0;
+    let applied = 0;
     async function list() {
         if (cache && now() - cache.at < ttlMs) return cache;
+        const seq = ++generation;
         const fetchFn = fetchImpl || globalThis.fetch;
         try {
             const res = await fetchFn(`${networkUrl}/api/v1/terms`, {
@@ -78,8 +87,11 @@ function createGlossaryClient({ networkUrl, fetchImpl = null, ttlMs = 10 * 60 * 
             if (!data || !Array.isArray(data.terms)) throw new Error('terms registry answered without a terms list');
             if (data.terms.length > MAX_TERMS) throw new Error(`terms registry answered more than ${MAX_TERMS} terms`);
             if (typeof data.version === 'string' && data.version.length > 120) throw new Error('terms registry answered an unexpected version');
-            cache = { at: now(), version: typeof data.version === 'string' ? data.version : '',
-                terms: data.terms.slice(0, MAX_TERMS).map(cleanTerm).filter(Boolean) };
+            const terms = data.terms.slice(0, MAX_TERMS).map(cleanTerm).filter(Boolean);
+            // A genuine empty registry is a valid update; a non-empty list of malformed entries is a failure.
+            if (data.terms.length > 0 && terms.length === 0) throw new Error('terms registry answered no usable terms');
+            const next = { at: now(), version: typeof data.version === 'string' ? data.version : '', terms };
+            if (seq > applied) { applied = seq; cache = next; }
             return cache;
         } catch (err) {
             if (cache) return cache;
@@ -115,4 +127,4 @@ function glossaryPage({ terms = [], version = '' } = {}) {
 ${ordered.map(([k, label]) => `<section><h2 id="glossary-${esc(k)}">${esc(label)}</h2><dl>${byKind.get(k).map(row).join('')}</dl></section>`).join('\n')}`;
 }
 
-module.exports = { createGlossaryClient, cleanTerm, glossaryPage };
+module.exports = { createGlossaryClient, cleanTerm, glossaryPage, GlossaryUnavailable };
