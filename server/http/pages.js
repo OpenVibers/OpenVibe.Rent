@@ -520,6 +520,7 @@ ${hudNote(out ? out.fetched_at : null)}`,
     // ── Alerts: a search as an Atom feed, followed by OpenVibe.Watch ──
     const WATCH_NEW = 'https://openvibe.watch/watches/new';
     const feedPath = (filters) => { const qs = listings.filtersToQuery(filters); return `/listings.atom${qs ? `?${qs}` : ''}`; };
+    const feedJsonPath = (filters) => { const qs = listings.filtersToQuery(filters); return `/listings.json${qs ? `?${qs}` : ''}`; };
     /** Watch's new-watch form, filled in to follow one search's feed; the person reviews and creates it on Watch. */
     const alertHref = (filters) => `${WATCH_NEW}?${new URLSearchParams({ template: 'feed', url: `${base()}${feedPath(filters)}`, name: `Rent: ${savedTitle(filters)}`.slice(0, 80) })}`;
     const xml = (v) => String(v == null ? '' : v).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]))
@@ -544,6 +545,35 @@ ${entries.join('\n')}
 `);
     });
 
+    // The same filtered listing as JSON Feed 1.1, through openvibe-shared/seo (one feed shape for Atom and JSON).
+    r.get('/listings.json', async (req, res) => {
+        const filters = listings.normalizeFilters(req.query);
+        const out = await store.search(s, filters, {});
+        const rows = out.rows.slice(0, 25);
+        const baseUrl = base();
+        const self = `${baseUrl}${feedJsonPath(filters)}`;
+        const qs = listings.filtersToQuery(filters);
+        const items = rows.map((row) => ({
+            id: `${baseUrl}/listings/${row.id}`,
+            url: `${baseUrl}/listings/${row.id}`,
+            title: `${row.title} · ${listings.priceText(row)}`,
+            summary: [listings.KIND_TEXT[row.kind] || row.kind, whereOf(row), truncate(row.description || '', 300)].filter(Boolean).join(' — '),
+            published: isoOf(row.created_at),
+            updated: isoOf(row.updated_at || row.created_at),
+        }));
+        const feed = seo.feedXml({
+            title: `OpenVibe.Rent: ${savedTitle(filters)}`,
+            link: `${baseUrl}/listings${qs ? `?${qs}` : ''}`,
+            description: 'Rental listings on OpenVibe.Rent, newest first, matching the selected search.',
+            language: 'en',
+            selfUrl: self,
+            publisher: { name: 'OpenVibe.Rent', url: baseUrl },
+            items,
+        }, { format: 'json' });
+        res.set('Cache-Control', 'public, max-age=300');
+        res.type('application/feed+json; charset=utf-8').send(feed);
+    });
+
     // ── Search ───────────────────────────────────────────────
     r.get('/listings', async (req, res) => {
         const filters = listings.normalizeFilters(req.query);
@@ -556,7 +586,7 @@ ${entries.join('\n')}
         const facetLink = (dim, value) => `/listings?${new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(qs)), [dim]: value }).toString()}`;
         page(req, res, {
             index: true, cache: signedIn(req) ? null : PUBLIC_CACHE,
-            feed: { title: savedTitle(filters), href: feedPath(filters) },
+            feed: { title: savedTitle(filters), href: feedPath(filters), json: feedJsonPath(filters) },
             title: 'Listings',
             description: 'Search apartments, rooms, houses, commercial space, parking and storage, and equipment for rent — posted by people on OpenVibe.Rent.',
             crumbs: [{ label: 'Home', href: '/' }, { label: 'Listings' }],
