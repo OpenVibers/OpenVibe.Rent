@@ -900,7 +900,15 @@ ${notice(`Renewing “${truncate(row.title, 60)}” would make it active again. 
         const row = await ownListing(req, res);
         if (!row) return undefined;
         const state = String((req.body || {}).state || '');
-        if (['active', 'hidden'].includes(state) && row.state !== 'removed' && row.state !== 'expired') await store.setState(s, row.id, state);
+        if (!['active', 'hidden'].includes(state)) return res.redirect(303, '/mine');
+        const out = await service.edit(s, requesterOf(req), row.id, { state });
+        if (!out.ok && out.code === 'listing.limit_active') return page(req, res, {
+            title: 'Not shown',
+            crumbs: [{ label: 'Home', href: '/' }, { label: 'Your listings', href: '/mine' }, { label: 'Not shown' }],
+            body: html`<h1>Not shown</h1>
+${notice(`Showing “${truncate(row.title, 60)}” again would make it active. ${out.detail}`, 'warn')}
+<p><a class="sc-btn sc-primary" href="/mine">Your listings</a> <a class="sc-btn" href="/listings/${row.id}">Back to the listing</a></p>`,
+        }, 429);
         return res.redirect(303, '/mine');
     });
 

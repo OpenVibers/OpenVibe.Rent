@@ -18,7 +18,9 @@
  *
  * Renewing an expired listing makes it active again, so it counts against the same 10 and takes the same lock: an
  * owner at 10 active cannot bring an eleventh back by renewing it, however the renewals and posts interleave. A
- * renewal is not a new posting, so the daily cap does not apply to it.
+ * renewal is not a new posting, so the daily cap does not apply to it. Showing a hidden listing again is the same:
+ * it counts against the 10 under the same lock, so hiding one, posting a tenth and showing the hidden one again is
+ * refused rather than leaving eleven active.
  */
 const listings = require('./listings');
 const store = require('./store');
@@ -64,7 +66,27 @@ const renew = (s, owner, id) => s.tx(async () => {
     return { ok: true, row: await store.renew(s, id) };
 });
 
+/**
+ * Change a person's own listing: its words (`fields`, the columns store.update takes, or none) and, when `state` is
+ * given, hide it or show it again. Read again under the lock like renew; showing a hidden listing makes it active, so
+ * it is refused at 10 active. An expired listing stays expired (renew brings it back) and a removed one is refused.
+ * The state is written only when it changes, and only over the state read here, so a concurrent staff decision or
+ * report hide is never written back over.
+ */
+const edit = (s, owner, id, { fields = null, state = null } = {}) => s.tx(async () => {
+    await lockOwner(s, owner);
+    const row = await store.get(s, id);
+    if (!row || row.owner !== owner) return { ok: false, code: 'listing.not_found', detail: 'No such listing.' };
+    if (row.state === 'removed') return { ok: false, code: 'listing.removed', detail: 'Staff removed this listing; it can no longer be edited.' };
+    const move = state && row.state !== 'expired' && state !== row.state ? state : null;
+    if (move === 'active' && await store.countActiveByOwner(s, owner) >= listings.MAX_ACTIVE) return limitActive();
+    let after = row;
+    if (fields && Object.keys(fields).length) after = await store.update(s, id, fields);
+    if (move) after = await store.moveState(s, id, row.state, move);
+    return { ok: true, row: after };
+});
+
 /** Who may change a listing: the person who posted it. Staff act through POST /listings/:id/state, not as its owner. */
 const isOwner = (requester, row) => Boolean(row) && row.owner === requester;
 
-module.exports = { create, renew, isOwner };
+module.exports = { create, renew, edit, isOwner };

@@ -228,7 +228,7 @@ edit, report or save anything here — a listing is somebody's own — so no rou
 | `GET /listings` | anyone | search: `q`, `kind`, `city`, `country`, `min`, `max`, `period`, `limit`, `before`; answers `listings`, `next`, `facets` |
 | `GET /listings/:id` | anyone | one listing; `contact_url` only when the caller is a signed-in person |
 | `POST /listings` | person | post one (201 + `Location`); 422 on a bad field, 429 on a cap |
-| `PATCH /listings/:id` | owner | edit it, or `{ "state": "hidden" \| "active" }` |
+| `PATCH /listings/:id` | owner | edit it, or `{ "state": "hidden" \| "active" }`; showing a hidden one counts against the 10 active (429 `listing.limit_active`) |
 | `DELETE /listings/:id` | owner | delete it (204) |
 | `POST /listings/:id/renew` | owner | 30 more days from now; an expired one counts against the 10 active (429 `listing.limit_active`) |
 | `POST /listings/:id/reports` | person | report it (`reason`, `note`); 409 if you already have |
