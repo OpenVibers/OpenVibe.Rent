@@ -884,7 +884,14 @@ ${listingForm({ values: rowValues(row), action: `/listings/${row.id}/edit`, subm
         if (!sameSite(req, res, '/mine')) return;
         const row = await ownListing(req, res);
         if (!row) return undefined;
-        if (row.state !== 'removed') await store.renew(s, row.id);
+        const out = await service.renew(s, requesterOf(req), row.id);
+        if (!out.ok && out.code === 'listing.limit_active') return page(req, res, {
+            title: 'Not renewed',
+            crumbs: [{ label: 'Home', href: '/' }, { label: 'Your listings', href: '/mine' }, { label: 'Not renewed' }],
+            body: html`<h1>Not renewed</h1>
+${notice(`Renewing “${truncate(row.title, 60)}” would make it active again. ${out.detail}`, 'warn')}
+<p><a class="sc-btn sc-primary" href="/mine">Your listings</a> <a class="sc-btn" href="/listings/${row.id}">Back to the listing</a></p>`,
+        }, 429);
         return res.redirect(303, `/listings/${row.id}`);
     });
 

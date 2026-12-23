@@ -230,7 +230,7 @@ edit, report or save anything here — a listing is somebody's own — so no rou
 | `POST /listings` | person | post one (201 + `Location`); 422 on a bad field, 429 on a cap |
 | `PATCH /listings/:id` | owner | edit it, or `{ "state": "hidden" \| "active" }` |
 | `DELETE /listings/:id` | owner | delete it (204) |
-| `POST /listings/:id/renew` | owner | 30 more days from now |
+| `POST /listings/:id/renew` | owner | 30 more days from now; an expired one counts against the 10 active (429 `listing.limit_active`) |
 | `POST /listings/:id/reports` | person | report it (`reason`, `note`); 409 if you already have |
 | `GET /saved-searches` | person | yours, each with `new_count` |
 | `POST /saved-searches` | person | save the filters in the body |

@@ -29,8 +29,9 @@
  *
  * Nothing is fetched: a contact URL is stored as text and shown, never opened.
  *
- * Posting over a cap answers 429 with `listing.limit_active` or `listing.limit_daily` — a quota refusal, told apart
- * from the rate limiter's `rate_limited` by its code, and answered before the row is written.
+ * Posting over a cap, or renewing an expired listing while 10 are active, answers 429 with `listing.limit_active` or
+ * `listing.limit_daily` — a quota refusal, told apart from the rate limiter's `rate_limited` by its code, and answered
+ * before the row is written.
  */
 const express = require('express');
 const contracts = require('openvibe-contracts');
@@ -251,12 +252,14 @@ function createApi(ctx) {
         return res.status(204).end();
     });
 
+    /** Renewing an expired listing makes it active, so it counts against the 10-active cap like a new post. */
+    const RENEW_STATUS = { 'listing.not_found': 404, 'listing.removed': 409, 'listing.limit_active': 429 };
     r.post('/listings/:id/renew', person, limits.budget('rent.listing.renew'), async (req, res) => {
         const row = await loadOwn(req, res);
         if (!row) return undefined;
-        if (row.state === 'removed') return problem(req, res, 409, 'listing.removed', 'Staff removed this listing; it cannot be renewed.');
-        const after = await store.renew(s, row.id);
-        return res.json(listings.toWire(after, { contact: true }));
+        const out = await service.renew(s, req.principal.requester, row.id);
+        if (!out.ok) return problem(req, res, RENEW_STATUS[out.code] || 409, out.code, out.detail);
+        return res.json(listings.toWire(out.row, { contact: true }));
     });
 
     // ── Reports ─────────────────────────────────────────────
