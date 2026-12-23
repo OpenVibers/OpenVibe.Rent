@@ -286,7 +286,6 @@ ${out.hoa ? html`<tr><th scope="row">HOA</th><td>${money(out.hoa)}</td></tr>` : 
 ## The pages in full
 
 ### ${HOME_META.homes.title}
-
 URL: ${base}/
 
 ${HOME_META.homes.description}

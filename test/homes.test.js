@@ -151,7 +151,8 @@ const housingFetchImpl = async (url) => {
             assert.ok(llms.text.includes('\n## Optional\n'), 'llms.txt has an Optional section');
             assert.strictEqual(full.status, 200);
             assert.ok(full.text.startsWith('# OpenVibe.Homes'));
-            assert.match(full.text, /## The pages in full\n\n### Search every site\nURL: https:\/\/openvibe\.homes\/search\n/);
+            // M6-1: the home page leads the pages in full with its searched title and description, then the search.
+            assert.ok(full.text.includes('## The pages in full\n\n### OpenVibe.Homes: Homes for Sale, Every Site One Search\nURL: https://openvibe.homes/\n\nHomes for sale: search every listing site in one place, with Census median home values by city and links to county property records.\n\n### Search every site\nURL: https://openvibe.homes/search\n'), full.text.slice(full.text.indexOf('## The pages in full'), full.text.indexOf('## The pages in full') + 600));
             assert.ok(full.text.length > 1000, `${full.text.length} characters`);
             assert.ok(full.text.startsWith(llms.text), 'llms.txt is unchanged and leads it');
         });
