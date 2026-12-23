@@ -19,7 +19,13 @@ const nominatimSlc = [{
     address: { city: 'Salt Lake City', county: 'Salt Lake County', state: 'Utah', 'ISO3166-2-lvl4': 'US-UT', postcode: '84111', country: 'United States', country_code: 'us' },
 }];
 const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
-const housingFetchImpl = async (url) => (new URL(String(url)).pathname.endsWith('/search') ? json(nominatimSlc) : json({ features: [] }));
+// A state named Georgia and no country: nobody said it is in the United States.
+const nominatimCountrylessGeorgia = [{ lat: '33.749', lon: '-84.388', display_name: 'Atlanta, Georgia', boundingbox: ['33.64', '33.89', '-84.55', '-84.29'], address: { city: 'Atlanta', state: 'Georgia' } }];
+const housingFetchImpl = async (url) => {
+    const u = new URL(String(url));
+    if (!u.pathname.endsWith('/search')) return json({ features: [] });
+    return json(/atlanta/i.test(u.searchParams.get('q') || '') ? nominatimCountrylessGeorgia : nominatimSlc);
+};
 
 (async () => {
     await check('homes for sale: every site at the place, with the filters each takes; Redfin by ZIP only', () => {
@@ -33,6 +39,8 @@ const housingFetchImpl = async (url) => (new URL(String(url)).pathname.endsWith(
         assert.strictEqual(u.craigslist, 'https://www.craigslist.org/search/city/salt-lake-city-ut?cat=rea&max_price=500000&min_bedrooms=3');
         assert.ok(!('redfin' in urls(sites.linksFor({ ...SLC, postcode: null }, { kind: 'home' }))), 'no ZIP, no Redfin');
         assert.deepStrictEqual(sites.linksFor({ city: 'Toronto', state: 'ON', country: 'ca' }, { kind: 'home' }), [], 'outside the US: nothing guessed');
+        assert.deepStrictEqual(sites.linksFor({ city: 'Atlanta', state: 'GA', country: null }, { kind: 'home' }), [], 'no country: not counted as the US');
+        assert.ok(sites.linksFor({ ...SLC, country: 'united states' }, { kind: 'home' }).length > 0, 'a US name with no code is the US');
     });
 
     await check('foreclosures, land and commercial; the records directory per state', () => {
@@ -119,6 +127,13 @@ const housingFetchImpl = async (url) => (new URL(String(url)).pathname.endsWith(
             assert.ok(r.text.includes('https://publicrecords.netronline.com/state/UT'));
             assert.ok(r.text.includes('https://openvibe.rent/everywhere?q=Salt+Lake+City'));
             assert.ok(r.text.includes('noindex'), 'a result page is not indexed');
+        });
+
+        await check('a search for a place with no country is not treated as the US', async () => {
+            const r = await homes('/search?q=Atlanta&kind=home');
+            assert.strictEqual(r.status, 200, r.text.slice(0, 200));
+            assert.ok(r.text.includes('covers the United States for now'));
+            assert.ok(!r.text.includes('zillow.com') && !r.text.includes('publicrecords.netronline.com/state/GA'), 'no US sites or records for it');
         });
 
         await check('records and the calculator pages; crawl files for the host', async () => {

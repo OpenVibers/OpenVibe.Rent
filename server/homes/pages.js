@@ -152,7 +152,7 @@ ${raw(showcase.cta({ title: 'Renting instead?', text: 'OpenVibe.Rent opens every
                 problem = err && err.code === 'housing.place.not_found' ? err.message : 'The place search is unavailable right now. Try again in a few minutes.';
             }
         }
-        const inUs = place && (place.country_code || 'us') === 'us' && /^[A-Z]{2}$/.test(String(place.state || ''));
+        const inUs = place && housingPlaces.geographyOf(place) === 'us' && /^[A-Z]{2}$/.test(String(place.state || ''));
         if (place && !inUs) problem = 'OpenVibe.Homes covers the United States for now. Try a US city and state, or a ZIP code.';
         const label = inUs ? `${place.city || place.name}, ${place.state}` : null;
         const links = inUs ? sites.linksFor({ city: place.city, state: place.state, country: 'us', postcode: place.postcode }, { kind: v.kind, maxPrice: v.max, minBeds: v.beds }) : [];
