@@ -1,8 +1,9 @@
 'use strict';
 /**
  * Sharing a board (server/board/board.js, /board/share, /board/shared/:token): off unless RENT_BOARD_SHARING; only the
- * owner makes or stops the link, from this site; two clicks at once make one link; the shared page is read only,
- * without notes, forms, referrer, cache or index; a stopped link answers 404 at once and sharing again makes a new one.
+ * owner makes or stops the link, from this site and from a page made for the account signed in now (not one opened
+ * before the browser switched accounts); two clicks at once make one link; the shared page is read only, without
+ * notes, forms, referrer, cache or index; a stopped link answers 404 at once and sharing again makes a new one.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
@@ -39,6 +40,7 @@ const linkOf = (text) => {
         const kim = t.network.addUser('kim');
         const lee = t.network.addUser('lee');
         const kimSubject = `user:${kim.subject}`;
+        const leeSubject = `user:${lee.subject}`;
         await keep(t, kim, { url: CL, title: 'Sunny 2BR', price: 1450, period: 'month', place: 'Downtown', notes: NOTE });
         const zl = (await keep(t, kim, { url: ZL, title: 'House with a yard' })).json();
         await t.get(`/api/v1/board/${zl.id}`, { as: kim, method: 'PATCH', json: { status: 'viewing' }, headers: SAME });
@@ -50,11 +52,11 @@ const linkOf = (text) => {
             assert.ok(before.text.includes('Make a share link') && before.text.includes('action="/board/share"'));
             assert.strictEqual(linkOf(before.text), null, 'no link before the owner asks');
 
-            assert.strictEqual((await t.get('/board/share', { method: 'POST', form: { go: '1' }, headers: SAME })).status, 401);
-            assert.strictEqual((await t.get('/board/share', { as: kim, method: 'POST', form: { go: '1' }, headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
+            assert.strictEqual((await t.get('/board/share', { method: 'POST', form: { board: kimSubject }, headers: SAME })).status, 401);
+            assert.strictEqual((await t.get('/board/share', { as: kim, method: 'POST', form: { board: kimSubject }, headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
             assert.strictEqual(await board.shareOf(t.ctx.s, kimSubject), null, 'a cross-site form made nothing');
 
-            const both = await Promise.all([1, 2].map(() => t.get('/board/share', { as: kim, method: 'POST', form: { go: '1' }, headers: SAME })));
+            const both = await Promise.all([1, 2].map(() => t.get('/board/share', { as: kim, method: 'POST', form: { board: kimSubject }, headers: SAME })));
             assert.deepStrictEqual(both.map((r) => r.status), [303, 303]);
             assert.strictEqual(Number(await t.ctx.s.db.value('SELECT count(*)::int FROM rent_board_shares WHERE subject = $1', [kimSubject])), 1);
 
@@ -63,9 +65,28 @@ const linkOf = (text) => {
             assert.ok(first, 'the owner sees the link');
             assert.ok(after.text.includes(`value="https://openvibe.rent${first}"`));
             assert.ok(after.text.includes('action="/board/share/stop"'));
-            await t.get('/board/share', { as: kim, method: 'POST', form: { go: '1' }, headers: SAME });
+            await t.get('/board/share', { as: kim, method: 'POST', form: { board: kimSubject }, headers: SAME });
             assert.strictEqual(linkOf((await t.get('/board', { as: kim })).text), first, 'asking again keeps the same link');
             assert.ok(!(await t.get('/board', { as: lee })).text.includes(first), 'nobody else sees it');
+        });
+
+        await check('a page made for one account, pressed after the browser switched to another, shares and stops nothing', async () => {
+            const asLee = await t.get('/board/share', { as: lee, method: 'POST', form: { board: kimSubject }, headers: SAME });
+            assert.strictEqual(asLee.status, 409);
+            assert.ok(asLee.text.includes('signed in as someone else'));
+            assert.strictEqual(await board.shareOf(t.ctx.s, leeSubject), null, 'kim\'s form did not share lee\'s board');
+            assert.strictEqual((await t.get('/board/share', { as: lee, method: 'POST', form: {}, headers: SAME })).status, 409, 'a form without its account');
+            assert.strictEqual(await board.shareOf(t.ctx.s, leeSubject), null);
+
+            assert.strictEqual((await t.get('/board/share', { as: lee, method: 'POST', form: { board: leeSubject }, headers: SAME })).status, 303);
+            const leeLink = linkOf((await t.get('/board', { as: lee })).text);
+            assert.ok(leeLink);
+            assert.strictEqual((await t.get('/board/share/stop', { as: lee, method: 'POST', form: { board: kimSubject }, headers: SAME })).status, 409);
+            assert.strictEqual((await t.get(leeLink)).status, 200, 'kim\'s stop button did not stop lee\'s link');
+            assert.strictEqual((await t.get(first)).status, 200, 'nor kim\'s');
+            assert.strictEqual((await t.get('/board/share/stop', { as: lee, method: 'POST', form: { board: leeSubject }, headers: SAME })).status, 303);
+            assert.strictEqual((await t.get(leeLink)).status, 404);
+            assert.ok((await t.get('/board', { as: kim })).text.includes(`name="board" value="${kimSubject}"`), 'the form names its account');
         });
 
         await check('the shared page: the listings read only, no notes, no forms, no referrer, not cached or indexed', async () => {
@@ -90,12 +111,12 @@ const linkOf = (text) => {
             await keep(t, kim, { url: 'https://www.apartments.com/x/abc/', title: 'Kept after sharing' });
             assert.ok((await t.get(first)).text.includes('Kept after sharing'));
 
-            await t.get('/board/share/stop', { as: lee, method: 'POST', form: { go: '1' }, headers: SAME });
+            await t.get('/board/share/stop', { as: lee, method: 'POST', form: { board: leeSubject }, headers: SAME });
             assert.strictEqual((await t.get(first)).status, 200, 'someone else cannot stop it');
-            assert.strictEqual((await t.get('/board/share/stop', { as: kim, method: 'POST', form: { go: '1' }, headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
+            assert.strictEqual((await t.get('/board/share/stop', { as: kim, method: 'POST', form: { board: kimSubject }, headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
             assert.strictEqual((await t.get(first)).status, 200);
 
-            assert.strictEqual((await t.get('/board/share/stop', { as: kim, method: 'POST', form: { go: '1' }, headers: SAME })).status, 303);
+            assert.strictEqual((await t.get('/board/share/stop', { as: kim, method: 'POST', form: { board: kimSubject }, headers: SAME })).status, 303);
             const gone = await t.get(first);
             assert.strictEqual(gone.status, 404);
             assert.ok(gone.text.includes('This link does not work') && !gone.text.includes('Sunny 2BR'));
@@ -103,7 +124,7 @@ const linkOf = (text) => {
             const page = await t.get('/board', { as: kim });
             assert.ok(page.text.includes('Make a share link') && linkOf(page.text) === null);
 
-            await t.get('/board/share', { as: kim, method: 'POST', form: { go: '1' }, headers: SAME });
+            await t.get('/board/share', { as: kim, method: 'POST', form: { board: kimSubject }, headers: SAME });
             const second = linkOf((await t.get('/board', { as: kim })).text);
             assert.ok(second && second !== first, 'a new link');
             assert.strictEqual((await t.get(first)).status, 404, 'the old one stays off');

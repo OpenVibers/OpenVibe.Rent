@@ -80,16 +80,21 @@ ${groups.map((g) => html`<section class="sc-sec" aria-labelledby="g-${g.st}"><h2
 <ul class="bd-list">${g.rows.map((row) => item(row, o))}</ul></section>`)}`;
     }
 
-    /** Sharing, on the owner's board only while RENT_BOARD_SHARING is on: make a read-only link, or stop it. */
-    function shareSection(share) {
+    /**
+     * Sharing, on the owner's board only while RENT_BOARD_SHARING is on: make a read-only link, or stop it. Each form
+     * names the account the page was made for (`board`), so a press after the browser switched accounts changes
+     * nothing on the account it is signed in as now (see forThisBoard).
+     */
+    function shareSection(share, owner) {
+        const ownerField = html`<input type="hidden" name="board" value="${owner}">`;
         return html`<section class="sc-sec bd-share" aria-labelledby="h-share"><h2 id="h-share">Share your board</h2>
 ${share ? html`<p>Anyone with this link can see the listings on your board and how far you got. Your notes are not shown.</p>
 <label for="bd-share-link">Your board's link</label>
 <input id="bd-share-link" class="bd-code" type="text" readonly spellcheck="false" value="${base()}/board/shared/${share.token}">
-<form class="inline" method="post" action="/board/share/stop"><button class="sc-btn" type="submit">Stop sharing</button></form>
+<form class="inline" method="post" action="/board/share/stop">${ownerField}<button class="sc-btn" type="submit">Stop sharing</button></form>
 <p class="small muted">Shared since ${time(share.created_at)}. Stopping turns this link off at once; sharing again makes a new one.</p>`
         : html`<p>Make a link that shows your board, read only, to someone you choose: a partner or a roommate. Your notes stay private, and you can stop sharing at any time.</p>
-<form class="inline" method="post" action="/board/share"><button class="sc-btn" type="submit">Make a share link</button></form>`}</section>`;
+<form class="inline" method="post" action="/board/share">${ownerField}<button class="sc-btn" type="submit">Make a share link</button></form>`}</section>`;
     }
 
     async function boardPage(req, res, { values = null, error = null, status = 200 } = {}) {
@@ -118,7 +123,7 @@ ${rows.length ? html`${grouped(rows)}
         // the fold on a phone: Paste a listing link goes straight to it; searching is the other way in.
         : html`<div class="bd-empty"><p><b>Nothing on your board yet.</b></p><p><a class="sc-btn sc-primary" href="#h-add">Paste a listing link</a> <a class="sc-btn" href="/everywhere">Search every rental site</a></p><p class="muted">Found a place on another site? Keep it here with its link, rent and notes.</p></div>`}
 ${fromQuery || error ? '' : addForm(v)}
-${config.boardSharing && (rows.length || share) ? shareSection(share) : ''}
+${config.boardSharing && (rows.length || share) ? shareSection(share, requesterOf(req)) : ''}
 <section class="sc-sec" aria-labelledby="h-bm"><h2 id="h-bm">Keep listings from any site in one click</h2>
 <p><b>With the OpenVibe Companion</b> browser extension, press <i>Keep on my Rent board</i> on any listing's page. <a href="https://openvibe.coupons/companion">Get the Companion</a> (Chrome, Edge, Brave and Firefox; it reads the tab only when you open it).</p>
 <p><b>Or with a bookmark:</b> make a new bookmark in your browser and paste this as its address (URL). On a listing's page, open the bookmark: this page opens with the listing's link and title filled in.</p>
@@ -133,13 +138,28 @@ ${config.boardSharing && (rows.length || share) ? shareSection(share) : ''}
     // Sharing (RENT_BOARD_SHARING): registered before /board/:id, which would take "share" for an item's id.
     // Making a link twice keeps the one link; stopping deletes it. With the switch off these routes are not there.
     const sharingOn = (req, res, next) => (config.boardSharing ? next() : next('route'));
+    /**
+     * The form was made for the account signed in now. A board page opened as one account and pressed after the
+     * browser switched to another (the navbar's account switcher, a sign-in in another tab) would otherwise share,
+     * or stop sharing, the other account's board: it changes nothing and says so. A form without the field is
+     * refused the same way.
+     */
+    function forThisBoard(req, res) {
+        if (str((req.body || {}).board, 200) === requesterOf(req)) return true;
+        page(req, res, {
+            title: 'Signed in as someone else', crumbs,
+            body: html`<h1>You are signed in as someone else now</h1><p class="sc-lede">That page was made for another OpenVibe account, so nothing was shared or stopped. Open your board and try again.</p>
+<p><a class="sc-btn sc-primary" href="/board#h-share">Open your board</a></p>`,
+        }, 409);
+        return false;
+    }
     r.post('/board/share', sharingOn, mustSignIn('/board'), budgeted('rent.board.write'), async (req, res) => {
-        if (!sameSite(req, res, '/board')) return undefined;
+        if (!sameSite(req, res, '/board') || !forThisBoard(req, res)) return undefined;
         await board.startSharing(s, requesterOf(req));
         return res.redirect(303, '/board#h-share');
     });
     r.post('/board/share/stop', sharingOn, mustSignIn('/board'), budgeted('rent.board.write'), async (req, res) => {
-        if (!sameSite(req, res, '/board')) return undefined;
+        if (!sameSite(req, res, '/board') || !forThisBoard(req, res)) return undefined;
         await board.stopSharing(s, requesterOf(req));
         return res.redirect(303, '/board#h-share');
     });
