@@ -136,6 +136,63 @@ const housingFetchImpl = async (url) => {
             assert.ok(!r.text.includes('zillow.com') && !r.text.includes('publicrecords.netronline.com/state/GA'), 'no US sites or records for it');
         });
 
+        await check('homes posted on OpenVibe.Rent: live, for sale, this city and state; said where from; Rent keeps contact and reports; a failed read is not "none"', async () => {
+            const { post } = require('./helpers/rent');
+            const SEARCH = '/search?q=Salt+Lake+City&kind=home';
+            const none = await homes(SEARCH);
+            assert.ok(none.text.includes('Nobody has posted one for sale in Salt Lake City, UT on OpenVibe.Rent yet.'), 'nothing posted: said plainly');
+            const kim = t.network.addUser('kim');
+            const lee = t.network.addUser('lee');
+            const sale = { kind: 'house', period: 'once', currency: 'USD', country: 'US', city: 'Salt Lake City', region: 'UT', neighbourhood: 'Sugar House', price: 450000, bedrooms: 3 };
+            const make = async (as, over) => {
+                const r = await post(t, as, { ...sale, ...over });
+                assert.strictEqual(r.status, 201, r.text);
+                return r.json().id;
+            };
+            const bungalow = await make(kim, { title: 'Craftsman bungalow with a big yard', contact_url: 'https://example.com/secret-contact-bungalow' });
+            const condo = await make(kim, { kind: 'apartment', region: 'Utah', title: 'Corner condo by the library', bedrooms: 1 });
+            await make(kim, { period: 'month', title: 'House to rent by the month' });
+            await make(kim, { region: 'ID', title: 'Same city name in Idaho' });
+            await make(lee, { region: '', title: 'A house that names no state' });
+            await make(lee, { kind: 'parking', title: 'A garage for sale' });
+            const expired = await make(lee, { title: 'A listing whose days are up' });
+            const hidden = await make(lee, { title: 'A listing hidden by reports' });
+            const db = t.ctx.s.db;
+            await db.query('UPDATE rent_listings SET expires_at = $2 WHERE id = $1', [expired, '2000-01-01T00:00:00.000Z']);
+            await db.query("UPDATE rent_listings SET state = 'hidden' WHERE id = $1", [hidden]);
+
+            // Signed in on Rent or not, Homes shows the same: Rent's sign-in decides the contact link, on Rent.
+            const r = await homes(SEARCH);
+            const section = r.text.slice(r.text.indexOf('id="h-posted"'), r.text.indexOf('</section>', r.text.indexOf('id="h-posted"')));
+            assert.ok(section.includes(`href="https://openvibe.rent/listings/${bungalow}"`) && section.includes('Craftsman bungalow with a big yard'));
+            assert.ok(section.includes(`href="https://openvibe.rent/listings/${condo}"`), 'a condo for sale is a home too; "Utah" names the state');
+            assert.ok(section.indexOf(condo) < section.indexOf(bungalow), 'newest first');
+            assert.ok(section.includes('<b>450,000 USD</b> · Sugar House, Salt Lake City · 3 bedrooms') && !section.includes('USD once'), 'a sale price, not a period');
+            assert.strictEqual((section.match(/Posted on OpenVibe.Rent/g) || []).length, 2, 'each one says where it came from');
+            for (const gone of ['by the month', 'Idaho', 'names no state', 'garage', 'days are up', 'hidden by reports']) assert.ok(!section.includes(gone), `not eligible: ${gone}`);
+            assert.ok(section.includes('contact, reports and changes happen there') && section.includes('OpenVibe does not handle payments'));
+            assert.ok(section.includes('href="https://openvibe.rent/listings?city=Salt+Lake+City&amp;country=US&amp;period=once"'));
+            assert.ok(!r.text.includes('secret-contact-bungalow') && !r.text.includes(kim.subject) && !/<form[^>]*report/i.test(r.text), 'no contact link, owner or report form on Homes');
+            const signed = await new Promise((resolve, reject) => {
+                const u = new URL(t.base + SEARCH);
+                require('http').get({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, headers: { Host: 'openvibe.homes', Cookie: t.signIn(kim) } }, (res) => {
+                    const chunks = []; res.on('data', (c) => chunks.push(c)); res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+                }).on('error', reject);
+            });
+            assert.ok(signed.includes(bungalow) && !signed.includes('secret-contact-bungalow'), 'a Rent session changes nothing on Homes');
+            assert.ok(!(await homes('/search?q=Salt+Lake+City&kind=land')).text.includes('id="h-posted"'), 'land has no Rent kind: no section');
+
+            // The store fails: the page says so, and never "nobody has posted".
+            const many = db.many;
+            db.many = async (sql, values) => { if (/FROM rent_listings/.test(sql)) throw new Error('connection reset'); return many.call(db, sql, values); };
+            let failed;
+            try { failed = await homes(SEARCH); } finally { db.many = many; }
+            assert.strictEqual(failed.status, 200);
+            assert.ok(failed.text.includes('can&#39;t be shown right now') || failed.text.includes('can\'t be shown right now'), 'the failure is said');
+            assert.ok(!failed.text.includes('Nobody has posted') && !failed.text.includes(bungalow), 'a failed read is not an empty list');
+            assert.ok(failed.text.includes('zillow.com'), 'the rest of the search still works');
+        });
+
         await check('records and the calculator pages; crawl files for the host', async () => {
             const rec = await homes('/records');
             assert.ok(rec.text.includes('href="https://publicrecords.netronline.com/state/UT"') && rec.text.includes('Utah'));
