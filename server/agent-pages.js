@@ -71,6 +71,13 @@ function createAgentPages({ router, host, site }) {
         if (res.statusCode !== 200 || res.body == null) return null;
         const html = Buffer.isBuffer(res.body) ? res.body.toString('utf8') : String(res.body);
         if (!/^text\/html/i.test(String(res.headers['Content-Type'] || ''))) return null;
+        // The Markdown converter reads the title and main content, not head metadata. Reuse the
+        // already-escaped description from this anonymous home render without changing the browser page.
+        if (p === '/') {
+            const head = /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(html)?.[1] || '';
+            const description = /<meta name="description" content="([^"]*)"/i.exec(head)?.[1];
+            if (description) return { html: html.replace(/<main\b[^>]*>/i, (tag) => `${tag}<p>${description}</p>`) };
+        }
         return { html };
     }
 

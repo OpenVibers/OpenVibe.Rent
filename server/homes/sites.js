@@ -16,6 +16,7 @@
  *   recordsUrl(state) → NETR Online's directory of that state's county assessors and recorders
  */
 const { US_STATE_NAMES, slug, titleSlug } = require('../aggregate/everywhere');
+const { geographyOf } = require('../housing/places');
 
 const KINDS = ['home', 'land', 'foreclosure', 'commercial'];
 const KIND_TEXT = { home: 'Homes for sale', land: 'Land', foreclosure: 'Foreclosures and government homes', commercial: 'Commercial property' };
@@ -58,7 +59,7 @@ function positiveInt(v, max) {
 }
 
 function linksFor(place, { kind = 'home', maxPrice = null, minBeds = null } = {}) {
-    if (!place || !place.city || !/^[A-Z]{2}$/.test(String(place.state || '')) || (place.country || 'us') !== 'us') return [];
+    if (!place || !place.city || !/^[A-Z]{2}$/.test(String(place.state || '')) || geographyOf(place) !== 'us') return [];
     const k = KINDS.includes(kind) ? kind : 'home';
     const f = { kind: k, maxPrice: positiveInt(maxPrice, 100_000_000), minBeds: positiveInt(minBeds, 10) };
     const out = [];
