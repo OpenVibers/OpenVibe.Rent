@@ -871,12 +871,22 @@ ${listingForm({ values: rowValues(row), action: `/listings/${row.id}/edit`, subm
             body: html`<h1>Edit your listing</h1>${listingForm({ values: formValues(b), problem: check.detail, action: `/listings/${row.id}/edit`, submit: 'Save the changes' })}`,
         }, 422);
         const f = check.fields;
-        await store.update(s, row.id, {
-            kind: f.kind, title: f.title, description: f.description, price: f.price, currency: f.currency,
-            period: f.period, city: f.city, region: f.region, country: f.country, neighbourhood: f.neighbourhood,
-            bedrooms: f.bedrooms, available_from: f.availableFrom, contact_url: f.contactUrl,
-            state: row.state === 'expired' ? 'expired' : row.state,
+        // The words only, read again under the owner's lock (service.edit): the state the form read is never written
+        // back, so a hide from another tab, the expiry sweep or a staff removal in between stands.
+        const out = await service.edit(s, requesterOf(req), row.id, {
+            fields: {
+                kind: f.kind, title: f.title, description: f.description, price: f.price, currency: f.currency,
+                period: f.period, city: f.city, region: f.region, country: f.country, neighbourhood: f.neighbourhood,
+                bedrooms: f.bedrooms, available_from: f.availableFrom, contact_url: f.contactUrl,
+            },
         });
+        if (!out.ok) return page(req, res, {
+            title: 'Not saved',
+            crumbs: [{ label: 'Home', href: '/' }, { label: 'Your listings', href: '/mine' }, { label: 'Not saved' }],
+            body: html`<h1>Not saved</h1>
+${notice(out.detail, 'warn')}
+<p><a class="sc-btn sc-primary" href="/mine">Your listings</a></p>`,
+        }, out.code === 'listing.not_found' ? 404 : 409);
         return res.redirect(303, `/listings/${row.id}`);
     });
 
