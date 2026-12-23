@@ -23,7 +23,7 @@ const showcase = require('openvibe-shared/showcase');
 const kit = require('openvibe-shared/kit');
 const seo = require('openvibe-shared/seo');
 const HOMES_SUMMARY = 'Buying a home: one search across Zillow, Realtor.com, Redfin, Homes.com, Trulia and Craigslist, with HUD and Fannie Mae homes, foreclosure auctions and county property records.';
-const { send } = require('../render/layout');
+const { send, HOME_META } = require('../render/layout');
 const { html, raw, render, notice } = require('../render/html');
 const sites = require('./sites');
 const { monthly } = require('./mortgage');
@@ -91,14 +91,14 @@ function createHomesRoutes(ctx) {
         // the parts read once folded, the site's places as a launcher.
         return page(req, res, {
             index: true, cache: PUBLIC_CACHE,
-            title: 'Homes for sale on every site, one search',
+            title: HOME_META.homes.title, fullTitle: true,
             jsonLd: [
                 seo.jsonLd.website({ name: 'OpenVibe.Homes', url: base, description: HOMES_SUMMARY }),
-                seo.jsonLd.webPage({ name: 'OpenVibe.Homes', url: `${base}/`, description: HOMES_SUMMARY, siteUrl: base }),
+                seo.jsonLd.webPage({ name: HOME_META.homes.title, url: `${base}/`, description: HOME_META.homes.description, siteUrl: base }),
                 seo.jsonLd.itemList('Median home value in the largest US cities', largest.filter((c) => c.value != null).map((c) => ({ name: c.name, url: `${base}${c.path}` })), { url: `${base}/in` }),
                 FAQ.length ? seo.jsonLd.faq(FAQ.map((f) => ({ q: f.question, a: f.answer }))) : null,
             ],
-            description: 'Search Zillow, Realtor.com, Redfin, Homes.com, Trulia and Craigslist at once, with HUD and bank homes, home values for 885 cities and county records.',
+            description: HOME_META.homes.description,
             styles: [showcase.STYLESHEET, ...home.STYLES], localStyles: ['css/home.css'],
             body: html`${raw(showcase.hero({
                 title: 'Buying a home?', accent: 'Search every site at once.',
@@ -268,7 +268,7 @@ ${out.hoa ? html`<tr><th scope="row">HOA</th><td>${money(out.hoa)}</td></tr>` : 
         base,
         sections: [
             { title: 'Start here', links: [
-                { title: 'OpenVibe.Homes', url: `${base}/` },
+                { title: HOME_META.homes.title, url: `${base}/`, note: HOME_META.homes.description },
                 { title: 'Search every site', url: `${base}/search` },
                 { title: 'Homes by city', url: `${base}/in`, note: `the median home value in ${cities.cities.length} US cities (Census ACS), with every for-sale site's search for each` },
                 { title: 'Property records by state', url: `${base}/records` },
@@ -284,6 +284,11 @@ ${out.hoa ? html`<tr><th scope="row">HOA</th><td>${money(out.hoa)}</td></tr>` : 
     r.get('/llms.txt', (req, res) => res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(homesLlms()));
     r.get('/llms-full.txt', (req, res) => res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(`${homesLlms()}
 ## The pages in full
+
+### ${HOME_META.homes.title}
+URL: ${base}/
+
+${HOME_META.homes.description}
 
 ### Search every site
 URL: ${base}/search
