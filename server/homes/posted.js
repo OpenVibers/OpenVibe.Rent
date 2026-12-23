@@ -28,16 +28,19 @@ const { US_STATE_NAMES } = require('../aggregate/everywhere');
 
 const RENT_KINDS = { home: ['house', 'apartment'], commercial: ['commercial'] };
 const SHOWN = 6;
-const SCAN = 50;
 
 const words = (v) => String(v || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
 
+/** The forms of a free-text region (after words()) that name this two-letter state: its code and its name. */
+function stateForms(state) {
+    const code = String(state || '').toUpperCase();
+    return US_STATE_NAMES[code] ? [code.toLowerCase(), words(US_STATE_NAMES[code])] : [];
+}
+
 /** Whether a listing's free-text region names this two-letter state, by its code or its name. */
 function namesState(region, state) {
-    const code = String(state || '').toUpperCase();
-    if (!US_STATE_NAMES[code]) return false;
     const r = words(region);
-    return r !== '' && (r === code.toLowerCase() || r === words(US_STATE_NAMES[code]));
+    return r !== '' && stateForms(state).includes(r);
 }
 
 /** Rent's own search filters: for sale in this US city, of one kind, or of any kind (the "all on OpenVibe.Rent" link). */
@@ -59,7 +62,9 @@ async function postedFor(s, { city, state, kind }, { log = console } = {}) {
     if (!RENT_KINDS[kind] || !String(city || '').trim() || !US_STATE_NAMES[String(state || '').toUpperCase()]) return null;
     let rows;
     try {
-        const pages = await Promise.all(RENT_KINDS[kind].map((k) => store.search(s, rentFilters({ city, kind: k }), { limit: SCAN })));
+        // The state is part of the read (regionIn), so newer listings of a same-named city elsewhere, or naming no
+        // state, can never fill the page first and leave "nobody has posted" on it.
+        const pages = await Promise.all(RENT_KINDS[kind].map((k) => store.search(s, rentFilters({ city, kind: k }), { limit: SHOWN, regionIn: stateForms(state) })));
         rows = pages.flatMap((p) => p.rows).sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
     } catch (err) {
         if (log && log.warn) log.warn(`[Homes] listings posted on Rent could not be read: ${(err && err.message) || err}`);

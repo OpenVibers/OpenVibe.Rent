@@ -182,6 +182,22 @@ const housingFetchImpl = async (url) => {
             assert.ok(signed.includes(bungalow) && !signed.includes('secret-contact-bungalow'), 'a Rent session changes nothing on Homes');
             assert.ok(!(await homes('/search?q=Salt+Lake+City&kind=land')).text.includes('id="h-posted"'), 'land has no Rent kind: no section');
 
+            // Many newer homes for sale in a same-named city of another state, or naming no state: the state is part of
+            // the read, so they cannot push this state's homes out of it and leave "nobody has posted" on the page.
+            const store = require('../server/listings/store');
+            const s = t.ctx.s;
+            for (let n = 0; n < 120; n += 1) {
+                await store.insert(s, {
+                    ...sale, id: s.newId('rnt'), owner: `other-${n}`, title: `Same city name, elsewhere ${n}`, description: 'A house for sale.',
+                    kind: n % 2 ? 'apartment' : 'house', region: n % 3 ? 'ID' : null, contact_url: null, available_from: null,
+                    created_at: s.iso(), expires_at: new Date(s.now() + 86_400_000).toISOString(),
+                });
+            }
+            const crowded = await homes(SEARCH);
+            const crowdedSection = crowded.text.slice(crowded.text.indexOf('id="h-posted"'), crowded.text.indexOf('</section>', crowded.text.indexOf('id="h-posted"')));
+            assert.ok(crowdedSection.includes(`/listings/${bungalow}"`) && crowdedSection.includes(`/listings/${condo}"`), 'newer listings elsewhere do not crowd this state out');
+            assert.ok(!crowdedSection.includes('Nobody has posted') && !crowdedSection.includes('elsewhere'), 'nor are they shown');
+
             // The store fails: the page says so, and never "nobody has posted".
             const many = db.many;
             db.many = async (sql, values) => { if (/FROM rent_listings/.test(sql)) throw new Error('connection reset'); return many.call(db, sql, values); };
