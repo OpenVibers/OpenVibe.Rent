@@ -29,8 +29,9 @@
  *
  * Nothing is fetched: a contact URL is stored as text and shown, never opened.
  *
- * Posting over a cap answers 429 with `listing.limit_active` or `listing.limit_daily` — a quota refusal, told apart
- * from the rate limiter's `rate_limited` by its code, and answered before the row is written.
+ * Posting over a cap, or renewing an expired listing or showing a hidden one while 10 are active, answers 429 with `listing.limit_active` or
+ * `listing.limit_daily` — a quota refusal, told apart from the rate limiter's `rate_limited` by its code, and answered
+ * before the row is written.
  */
 const express = require('express');
 const contracts = require('openvibe-contracts');
@@ -222,6 +223,8 @@ function createApi(ctx) {
         return res.status(201).json(listings.toWire(made.row, { contact: true, reports: true }));
     });
 
+    /** Renewing an expired listing or showing a hidden one makes it active, so it counts against the 10-active cap. */
+    const RENEW_STATUS = { 'listing.not_found': 404, 'listing.removed': 409, 'listing.limit_active': 429 };
     r.patch('/listings/:id', person, async (req, res) => {
         const row = await loadOwn(req, res);
         if (!row) return undefined;
@@ -236,14 +239,18 @@ function createApi(ctx) {
             state = String(body.state);
         }
         const f = check.fields;
-        // Editing an expired listing does not renew it: that is what POST /listings/:id/renew is for.
-        const nextState = row.state === 'expired' ? 'expired' : (state || row.state);
-        const after = await store.update(s, row.id, {
-            kind: f.kind, title: f.title, description: f.description, price: f.price, currency: f.currency,
-            period: f.period, city: f.city, region: f.region, country: f.country, neighbourhood: f.neighbourhood,
-            bedrooms: f.bedrooms, available_from: f.availableFrom, contact_url: f.contactUrl, state: nextState,
+        // Editing an expired listing does not renew it: that is what POST /listings/:id/renew is for. Showing a hidden
+        // one again counts against the 10-active cap (service.edit).
+        const out = await service.edit(s, req.principal.requester, row.id, {
+            state,
+            fields: {
+                kind: f.kind, title: f.title, description: f.description, price: f.price, currency: f.currency,
+                period: f.period, city: f.city, region: f.region, country: f.country, neighbourhood: f.neighbourhood,
+                bedrooms: f.bedrooms, available_from: f.availableFrom, contact_url: f.contactUrl,
+            },
         });
-        return res.json(listings.toWire(after, { contact: true, reports: true }));
+        if (!out.ok) return problem(req, res, RENEW_STATUS[out.code] || 409, out.code, out.detail);
+        return res.json(listings.toWire(out.row, { contact: true, reports: true }));
     });
 
     r.delete('/listings/:id', person, async (req, res) => {
@@ -256,9 +263,9 @@ function createApi(ctx) {
     r.post('/listings/:id/renew', person, limits.budget('rent.listing.renew'), async (req, res) => {
         const row = await loadOwn(req, res);
         if (!row) return undefined;
-        if (row.state === 'removed') return problem(req, res, 409, 'listing.removed', 'Staff removed this listing; it cannot be renewed.');
-        const after = await store.renew(s, row.id);
-        return res.json(listings.toWire(after, { contact: true, reports: true }));
+        const out = await service.renew(s, req.principal.requester, row.id);
+        if (!out.ok) return problem(req, res, RENEW_STATUS[out.code] || 409, out.code, out.detail);
+        return res.json(listings.toWire(out.row, { contact: true, reports: true }));
     });
 
     // ── Reports ─────────────────────────────────────────────

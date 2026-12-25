@@ -48,7 +48,8 @@ No build step: pages are server-rendered; CSS only under [public/css/](public/cs
 - **Market data:** [server/housing/](server/housing/) — `places.js`, `upstream.js` (paced/identified), `store.js`,
   `hpi.js` (FHFA), `fair-market-rents.js` (HUD), `safmr.js`, `rent-cpi.js` (BLS); city aggregation
   [server/aggregate/cities.js](server/aggregate/cities.js), [server/aggregate/everywhere.js](server/aggregate/everywhere.js).
-- **Homes:** [server/homes/](server/homes/) — `pages.js`, `city-pages.js`, `sites.js`, `mortgage.js`.
+- **Homes:** [server/homes/](server/homes/) — `pages.js`, `city-pages.js`, `sites.js`, `mortgage.js`,
+  `sources-page.js` (`/sources`: each dataset's method and counted coverage, every site link tagged as a deep link).
 - **Board and saved searches:** [server/board/board.js](server/board/board.js).
 - **HTTP:** [server/http/api.js](server/http/api.js), [server/http/pages.js](server/http/pages.js),
   [server/http/city-pages.js](server/http/city-pages.js), [server/http/board-pages.js](server/http/board-pages.js),

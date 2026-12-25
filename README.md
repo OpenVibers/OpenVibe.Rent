@@ -228,9 +228,9 @@ edit, report or save anything here — a listing is somebody's own — so no rou
 | `GET /listings` | anyone | search: `q`, `kind`, `city`, `country`, `min`, `max`, `period`, `limit`, `before`; answers `listings`, `next`, `facets` |
 | `GET /listings/:id` | anyone | one listing; `contact_url` only when the caller is a signed-in person, `report_count` only for its owner and staff |
 | `POST /listings` | person | post one (201 + `Location`); 422 on a bad field, 429 on a cap |
-| `PATCH /listings/:id` | owner | edit it, or `{ "state": "hidden" \| "active" }` |
+| `PATCH /listings/:id` | owner | edit it, or `{ "state": "hidden" \| "active" }`; showing a hidden one counts against the 10 active (429 `listing.limit_active`) |
 | `DELETE /listings/:id` | owner | delete it (204) |
-| `POST /listings/:id/renew` | owner | 30 more days from now |
+| `POST /listings/:id/renew` | owner | 30 more days from now; an expired one counts against the 10 active (429 `listing.limit_active`) |
 | `POST /listings/:id/reports` | person | report it (`reason`, `note`); 409 if you already have |
 | `GET /saved-searches` | person | yours, each with `new_count` |
 | `POST /saved-searches` | person | save the filters in the body |
@@ -410,8 +410,8 @@ Reporting a vulnerability: [SECURITY.md](SECURITY.md).
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.491.0
-- openvibe-sdk: v0.240.0
-- openvibe-shared: v4.495.0
-- openvibe-publishing: v1.12.3
+- openvibe-contracts: v0.497.0
+- openvibe-sdk: v0.246.0
+- openvibe-shared: v4.519.0
+- openvibe-publishing: v1.16.0
 <!-- versions:end -->

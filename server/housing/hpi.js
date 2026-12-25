@@ -283,6 +283,22 @@ async function areaMoves(s, { now = Date.now() } = {}) {
     return value;
 }
 
+/**
+ * What the stored index covers, counted from the rows themselves (never assumed): → { states, metros, first, latest,
+ * fetchedAt } or null when nothing is stored yet. A failed query throws, so a caller can tell "not loaded" from
+ * "could not check".
+ */
+async function coverage(s) {
+    const row = await s.db.maybe(
+        `SELECT count(DISTINCT place_id) FILTER (WHERE level = 'state') AS states,
+                count(DISTINCT place_id) FILTER (WHERE level = 'msa') AS metros,
+                min(yr * 10 + quarter) AS first, max(yr * 10 + quarter) AS latest, max(fetched_at) AS fetched_at
+           FROM area_price_index`, []);
+    if (!row || row.latest == null) return null;
+    const q = (k) => `Q${Number(k) % 10} ${Math.floor(Number(k) / 10)}`;
+    return { states: Number(row.states), metros: Number(row.metros), first: q(row.first), latest: q(row.latest), fetchedAt: row.fetched_at ? String(row.fetched_at).slice(0, 10) : null };
+}
+
 /** The background ingest timer, started only by the process entry (server/index.js), never by a request or a test. */
 function startHpiTimer(config, s, {
     log = console,
@@ -315,5 +331,5 @@ function startHpiTimer(config, s, {
 
 module.exports = {
     SOURCE, ATTRIBUTION, DEFAULT_URL, DEFAULT_TTL_MS, YEARS,
-    csvRecords, ingestFromStream, refresh, replaceAll, areaPricesFor, areaMoves, changes, startHpiTimer,
+    csvRecords, ingestFromStream, refresh, replaceAll, areaPricesFor, areaMoves, coverage, changes, startHpiTimer,
 };

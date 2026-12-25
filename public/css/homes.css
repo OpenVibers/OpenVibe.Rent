@@ -15,3 +15,10 @@
 .homes-table th, .homes-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border, #1f2d47); }
 .homes-table td { text-align: right; font-variant-numeric: tabular-nums; }
 .homes-total th, .homes-total td { font-weight: 700; font-size: 1.05rem; }
+/* /sources (server/homes/sources-page.js): one card per dataset, each a short list; every site link tagged. */
+.src-list { margin: 0; display: grid; gap: 8px; }
+.src-row { display: grid; gap: 2px; }
+.src-row dt { font-size: .78rem; font-weight: 700; color: var(--text-muted, #7386a3); }
+.src-row dd { margin: 0; overflow-wrap: anywhere; }
+.src-tag { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border, #1f2d47); font-size: .75rem; font-weight: 600; color: var(--text-secondary, #96a7c2); white-space: nowrap; }
+.src-table td { text-align: left; font-variant-numeric: normal; }

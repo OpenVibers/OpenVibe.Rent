@@ -142,6 +142,13 @@ async function setState(s, id, state) {
     return get(s, id);
 }
 
+/** The owner hides or shows a listing: only from the state the caller read, so a concurrent staff or report change stands. */
+async function moveState(s, id, from, to) {
+    const n = Number(await s.db.exec('UPDATE rent_listings SET state = $3, updated_at = $4 WHERE id = $1 AND state = $2', [id, from, to, s.iso()]));
+    if (n) touched(s, id);
+    return get(s, id);
+}
+
 async function remove(s, id) {
     const n = await s.db.exec('DELETE FROM rent_listings WHERE id = $1', [id]);
     touched(s, id);
@@ -276,7 +283,7 @@ const deleteSaved = (s, id, subject) => s.db.exec('DELETE FROM rent_saved_search
 const markSavedSeen = (s, id, at) => s.db.exec('UPDATE rent_saved_searches SET last_seen_at = $2 WHERE id = $1', [id, at]);
 
 module.exports = {
-    insert, get, search, listFeed, countMatching, facets, update, expireListings, renew, setState, remove,
+    insert, get, search, listFeed, countMatching, facets, update, expireListings, renew, setState, moveState, remove,
     countActiveByOwner, countCreatedToday, listByOwner,
     reportsFor, addReport, staffQueue, staffCounts,
     getCheck, putCheck, recheckUnchanged, unscreenedActive, flaggedQueue, countFlagged, markCheckReviewed, checksFor,
