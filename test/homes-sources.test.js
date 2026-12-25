@@ -114,15 +114,22 @@ const cardOf = (text, id) => { const i = text.indexOf(`id="${id}"`); return i < 
         });
 
         await check('a failed FHFA query reads "could not be checked", never "not loaded", and is not cached', async () => {
+            // The query is made to fail in the store, not by DDL: on PostgreSQL the service role does not own the table.
             const db = u.ctx.s.db;
-            await db.query('ALTER TABLE area_price_index RENAME TO area_price_index_away');
+            const realMaybe = db.maybe;
+            let failed = 0;
+            db.maybe = (text, values) => {
+                if (/\bFROM area_price_index\b/.test(String(text))) { failed++; return Promise.reject(new Error('relation "area_price_index" is unreachable (test)')); }
+                return realMaybe(text, values);
+            };
             try {
                 const r = await homes2('/sources');
+                assert.strictEqual(failed, 1, 'the page asked the store for the FHFA coverage');
                 assert.strictEqual(r.status, 200);
                 assert.match(cardOf(r.text, 'fhfa'), /data-state="error">Could not be checked just now/);
                 assert.ok(!/Not loaded/.test(cardOf(r.text, 'fhfa')));
                 assert.ok(!/max-age=300/.test(String(r.headers['cache-control'] || '')), `not cached: ${r.headers['cache-control']}`);
-            } finally { await db.query('ALTER TABLE area_price_index_away RENAME TO area_price_index'); }
+            } finally { db.maybe = realMaybe; }
         });
     } finally { await u.close(); }
     done();
