@@ -34,6 +34,7 @@ const housingHpi = require('../housing/hpi');
 const cities = require('../aggregate/cities');
 const { US_STATE_NAMES } = require('../aggregate/everywhere');
 const { mountHomesCityPages, cityPaths } = require('./city-pages');
+const { mountHomesSources } = require('./sources-page');
 const home = require('../render/home-blocks');
 const { products } = require('openvibe-contracts');
 
@@ -135,7 +136,7 @@ ${raw(showcase.apps({
             ],
         }))}
 
-${home.section('faq', 'Questions people ask', '', html`${home.fold('sites', 'Which sites does it search?', `${sites.SITES.length} sites`, html`<p class="small muted">Each one opens its own search at your place. Offers, inspections and payments happen with the seller or an agent on that site.</p>${home.siteList(sites.SITES)}`)}${home.faq(FAQ)}`)}
+${home.section('faq', 'Questions people ask', '', html`${home.fold('sites', 'Which sites does it search?', `${sites.SITES.length} sites`, html`<p class="small muted">Each one opens its own search at your place. Offers, inspections and payments happen with the seller or an agent on that site. <a href="/sources#h-links">How each link was checked</a>.</p>${home.siteList(sites.SITES)}`)}${home.faq(FAQ)}`)}
 
 ${raw(showcase.cta({ title: 'Renting instead?', text: 'OpenVibe.Rent opens every rental site at once, with typical rents for the same cities and affordable housing from HUD.', actions: [{ label: 'Open OpenVibe.Rent', href: `${config.baseUrl}/`, primary: true }, { label: 'Search every for-sale site', href: '/search' }] }))}`,
         });
@@ -194,7 +195,7 @@ ${problem ? notice(problem, 'warn') : ''}
 ${inUs ? html`<nav class="everywhere-kinds" aria-label="What to look for">${sites.KINDS.map((k) => (k === v.kind ? html`<span class="ew-kind on" aria-current="page">${sites.KIND_TEXT[k]}</span>` : html`<a class="ew-kind" href="${tab(k)}">${sites.KIND_TEXT[k]}</a>`))}</nav>
 <section class="sc-sec" aria-labelledby="h-sites"><h2 id="h-sites">On every site</h2>
 ${links.length ? html`<ul class="everywhere-sites">${links.map((l) => html`<li class="ew-site"><a class="ew-open" href="${l.url}" target="_blank" rel="noopener nofollow"><span class="ew-name">${l.name}</span><span class="ew-host">${hostOf(l.url)} ${raw(glyphs.svg('open', { size: 14 }))}</span></a><p class="ew-best">${l.best}</p></li>`)}</ul>
-<p class="small muted">Each link opens that site's own search in a new tab, with your filters where the site takes them. Offers, inspections and payments happen with the seller or an agent, never through a stranger's link.</p>` : raw(kit.empty({ icon: 'search', title: 'No site covers this place yet', text: 'The list starts with the United States; more places come next.', action: { href: `${config.baseUrl}/listings?kind=house`, label: 'Browse homes on OpenVibe.Rent', icon: 'grid' } }))}
+<p class="small muted">Each link opens that site's own search in a new tab, with your filters where the site takes them. Offers, inspections and payments happen with the seller or an agent, never through a stranger's link. <a href="/sources">Where the numbers come from</a>.</p>` : raw(kit.empty({ icon: 'search', title: 'No site covers this place yet', text: 'The list starts with the United States; more places come next.', action: { href: `${config.baseUrl}/listings?kind=house`, label: 'Browse homes on OpenVibe.Rent', icon: 'grid' } }))}
 <p class="ew-board">Found one? <a href="${config.baseUrl}/board">Keep it on your board</a> on OpenVibe.Rent: homes from every site in one list, with your notes.</p></section>
 ${postedSection(posted, { city: place.city, label })}
 <section class="sc-sec homes-context" aria-labelledby="h-context"><h2 id="h-context">Around ${label}</h2><div class="homes-cards">
@@ -275,12 +276,13 @@ ${out.hoa ? html`<tr><th scope="row">HOA</th><td>${money(out.hoa)}</td></tr>` : 
     });
 
     mountHomesCityPages(r, { config, s, page });
+    mountHomesSources(r, { config, s, page });
 
     // ── Crawlers ─────────────────────────────────────────────
     r.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 }))
         .send(`User-agent: *\nDisallow: /search?\nAllow: /\nSitemap: ${base}/sitemap.xml\n# Agent manifest: ${base}/.well-known/agent.json\n`));
     r.get('/sitemap.xml', (req, res) => res.type('application/xml').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 }))
-        .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/search', '/records', '/mortgage', ...cityPaths()].map((p) => `<url><loc>${base}${p}</loc></url>`).join('')}</urlset>\n`));
+        .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/search', '/records', '/mortgage', '/sources', ...cityPaths()].map((p) => `<url><loc>${base}${p}</loc></url>`).join('')}</urlset>\n`));
     // What llms.txt says; /llms-full.txt adds what each page does (SEO-33: it answered 404).
     const homesLlms = () => seo.llmsTxt({
         name: 'OpenVibe.Homes',
@@ -295,6 +297,7 @@ ${out.hoa ? html`<tr><th scope="row">HOA</th><td>${money(out.hoa)}</td></tr>` : 
                 { title: 'Homes by city', url: `${base}/in`, note: `the median home value in ${cities.cities.length} US cities (Census ACS), with every for-sale site's search for each` },
                 { title: 'Property records by state', url: `${base}/records` },
                 { title: 'Mortgage calculator', url: `${base}/mortgage` },
+                { title: 'Where the numbers come from', url: `${base}/sources`, note: 'each dataset\'s method and checked coverage, and every listing site marked as a deep link' },
             ] },
         ],
         optional: [
@@ -331,6 +334,11 @@ Where each state's counties publish their property records, linked at the source
 URL: ${base}/mortgage
 
 A mortgage payment calculator.
+
+### Where the numbers come from
+URL: ${base}/sources
+
+Each dataset (Census home values, the FHFA price index, HUD Fair Market Rents on OpenVibe.Rent): what it measures, how it is made and what it covers, counted from the data held. Every listing site is a deep link that opens its own search; nothing is copied from them.
 
 ### Renting
 URL: ${config.baseUrl}/everywhere
