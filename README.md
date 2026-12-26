@@ -44,6 +44,11 @@ citation and its note that it cannot vouch for data once they leave BLS.gov.
 - **Search:** one place opens every for-sale site's own search (Zillow, Realtor.com, Redfin by ZIP, Homes.com, Trulia,
   Craigslist), the government and bank homes (HUD Homestore, Fannie Mae HomePath, Auction.com), land (LandWatch) and
   commercial property (LoopNet).
+- **Posted by people on OpenVibe.Rent** (`server/homes/posted.js`): on a Homes for sale or Commercial search, up to
+  six of Rent's own listings priced once (for sale), still live by Rent's rules (active, not expired), in that US
+  city with a region naming that state; each says "Posted on OpenVibe.Rent" and links to its Rent page, where
+  contact, reports and changes stay. No contact link, owner or report count on Homes; a failed read says so and is
+  never shown as an empty list.
 - **Around the place:** the state's county records (NETR Online's directory) and the FHFA price index for the area.
 - **Mortgage calculator:** server-side arithmetic, nothing saved.
 - **Homes by city** (`/in`, `/in/<state>`, `/in/<state>/<city>`; `server/homes/city-pages.js`): the median home value
@@ -121,6 +126,8 @@ Rent's own data is its PostgreSQL database ([server/db.js](server/db.js)); the `
   the site's host, a title, an optional price with currency and period, place and notes, and how far they got
   (`interested`, `contacted`, `viewing`, `applied`, `declined`, `rented`). One row per person per link, at most 500.
   `rbi_<ULID>` ids.
+- **`rent_board_shares`** (0015) — a board its owner shares: one row per person, the link's random token and when it was
+  made. No row means not shared; stopping deletes it. Exported without the token, erased with the account.
 - **`rent_saved_searches`** — a person's saved filter sets, one per distinct set, with `last_seen_at` for the "new
   since you last looked" count. `ssv_<ULID>` ids.
 - **`account_data_events`** — the receipt of each ADR-033 account export or deletion delivery Rent has applied, so a
@@ -203,7 +210,8 @@ Index master CSV — paced and cached in [server/housing/upstream.js](server/hou
 | Staff | [server/listings/staff.js](server/listings/staff.js) | Who is staff is the Network **role claim** (`admin`, `global_mod`), decided in one place, exactly as at OpenVibe.Help. The pages and the API cannot drift apart. |
 | AI screen | [server/listings/screen.js](server/listings/screen.js), `/staff?state=flagged` | Each listing a person posts or edits is read by OpenVibe.AI's `rent.screen_listing` for the signs of a rental scam (payment before a viewing, wire/gift-card/crypto payment, an owner who cannot show the place, pressure, identity or bank details up front, only a private channel), never with the poster or the contact link. `review` puts it in the staff page's **flagged** queue with the signs and the quoted words, and the listing's own page shows the check result, its date and the quoted words in a reader's terms; nothing is hidden or refused, and staff decide (**Looks fine**, hide, remove). The same words are never screened twice; a failed run is retried by a sweep every 30 minutes. Off without `OV_AI_INTERNAL_URL` (and the client secret). |
 | Saving a search | `/saved` | Save the current filters (signed in) and see, each time you open the page, how many listings have appeared since you last looked. |
-| The board | [server/board/board.js](server/board/board.js), [server/http/board-pages.js](server/http/board-pages.js), `/board` | Keep a listing from any site with its link, title, price, place and notes, and move it along as you go (interested, contacted, viewing booked, applied, rented, not for me). The same link twice is one item; at most 500. A bookmarklet (shown as text to copy) opens `/board?url=&title=` from the listing you are on, with the site's name taken off the page title. Rent stores what you send and never fetches the listing: it, the messages and any payment stay on its site. |
+| The board | [server/board/board.js](server/board/board.js), [server/http/board-pages.js](server/http/board-pages.js), `/board` | Keep a listing from any site with its link, title, price, place and notes, and move it along as you go (interested, contacted, viewing booked, applied, rented, not for me). The same link twice is one item; at most 500. A bookmarklet (shown as text to copy) opens `/board?url=&title=` from the listing you are on, with the site's name taken off the page title. Rent stores what you send and never fetches the listing: it, the messages and any payment stay on its site. With `RENT_BOARD_SHARING=1` (off by default) the owner can make one read-only link, `/board/shared/<token>`, for someone they choose: the listings and their status, never the notes; not cached, indexed or sent on as a referrer. Making it twice keeps one link; *Stop sharing* turns it off at once, and account deletion erases it. |
+| Views | [server/listings/view-ref.js](server/listings/view-ref.js) | Every listing card (the home's newest, `/listings`, Homes' *Posted by people on OpenVibe.Rent*) names its listing for openvibe-shared's `ov-views.js` (`data-ov-view="rent:listing:<id>"`, one ref on both hosts) and shows the eye and Media's number after its time; the listing's page shows it by the posted time and says what it shows on `<main>` (`data-ov-view-open`, counted from openvibe-shared 4.532.0). Rent keeps no counter. A hidden, removed or expired listing, or one past its 30 days, carries neither; no poster is sent. |
 | Alerts | `/listings.atom`, Get alerts | Every search is an Atom feed with the same filters (the newest 25, cached 5 minutes), linked from the listings page's head. **Get alerts** on the listings page and on each saved search opens OpenVibe.Watch's feed form with that feed filled in, so Watch tells you, or runs your agent, when a listing that fits appears. |
 | Affordable housing | [server/housing/places.js](server/housing/places.js), [upstream.js](server/housing/upstream.js) | `/housing` geocodes a place with Nominatim, then reads six HUD ArcGIS layers — public housing, LIHTC, HUD-assisted multifamily, public housing authorities, housing counselling agencies and HUD homes for sale (`SF_REO`, HUD's March 2026 snapshot, each linked to HUD Homestore to confirm it is still for sale) — normalised, distance-sorted and grouped, with the HUD attribution on the page. |
 | Home prices | [server/housing/hpi.js](server/housing/hpi.js) | A small card on `/housing` shows the FHFA House Price Index change over the past year and five years for the matching MSA (or the state), as a repeat-sales index — never a price — with the source linked back. |
@@ -410,8 +418,8 @@ Reporting a vulnerability: [SECURITY.md](SECURITY.md).
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.497.0
-- openvibe-sdk: v0.246.0
-- openvibe-shared: v4.519.0
-- openvibe-publishing: v1.16.0
+- openvibe-contracts: v0.507.0
+- openvibe-sdk: v0.254.0
+- openvibe-shared: v4.532.0
+- openvibe-publishing: v1.18.0
 <!-- versions:end -->

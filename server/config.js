@@ -31,6 +31,9 @@ function load(env = process.env) {
         // IndexNow (openvibe-shared/indexnow): with a key, each page Search gains, changes or loses is sent to search
         // engines in one batch (openvibe-publishing/search-feed), and the key is served at /<key>.txt. Unset: off.
         indexnow: { key: String(env.INDEXNOW_KEY || '').trim() },
+        // A read-only link to a person's board (server/board/board.js, /board/shared/:token). Off unless
+        // RENT_BOARD_SHARING is 1 or true; with it off no link can be made and an old one answers 404.
+        boardSharing: env.RENT_BOARD_SHARING === '1' || env.RENT_BOARD_SHARING === 'true',
         trustProxy: env.TRUST_PROXY != null ? Number(env.TRUST_PROXY) : 2,
         // Per-caller limits (server/http/caller-limits.js): the requests one caller (an app, a person, else an
         // address) may make per minute and per hour. The product's own routes add tighter budgets there.

@@ -54,21 +54,47 @@ ${fields(v)}
 </form></section>`;
     }
 
-    function item(row) {
+    /** One listing on the board; `shared` is the read-only face a share link shows: no notes, no forms, no referrer. */
+    function item(row, { shared = false } = {}) {
         const price = priceOf(row);
         const statusId = `st-${row.id}`;
         return html`<li class="bd-item" id="${row.id}">
-<div class="bd-head"><a class="bd-title" href="${row.url}" target="_blank" rel="noopener nofollow ugc">${row.title}<span class="bd-out" aria-hidden="true"> ${raw(glyphs.svg('open', { size: 14 }))}</span></a>${price ? html`<b class="bd-price">${price}</b>` : ''}</div>
+<div class="bd-head"><a class="bd-title" href="${row.url}" target="_blank" rel="${shared ? 'noopener noreferrer nofollow ugc' : 'noopener nofollow ugc'}">${row.title}<span class="bd-out" aria-hidden="true"> ${raw(glyphs.svg('open', { size: 14 }))}</span></a>${price ? html`<b class="bd-price">${price}</b>` : ''}</div>
 <div class="bd-meta"><span class="chip">${board.siteName(row.site)}</span>${row.place ? html`<span class="chip">${row.place}</span>` : ''}<span class="small muted">kept ${time(row.created_at)}${row.updated_at !== row.created_at ? html` · changed ${time(row.updated_at)}` : ''}</span></div>
-${row.notes ? html`<p class="txt bd-notes">${row.notes}</p>` : ''}
+${shared ? '' : html`${row.notes ? html`<p class="txt bd-notes">${row.notes}</p>` : ''}
 <div class="bd-actions">
 <form class="inline bd-move" method="post" action="/board/${row.id}"><label class="sr-only" for="${statusId}">Where you are with it</label><select id="${statusId}" name="status">${board.STATUSES.map((st) => html`<option value="${st}"${st === row.status ? raw(' selected') : ''}>${board.STATUS_TEXT[st]}</option>`)}</select> <button class="sc-btn" type="submit">Move</button></form>
 <form class="inline" method="post" action="/board/${row.id}/delete"><button class="sc-btn" type="submit">Remove</button></form>
 </div>
 <details class="bd-edit"><summary>Edit the details</summary>
 <form class="search-form" method="post" action="/board/${row.id}">${fields({ ...row, price: row.price == null ? '' : Number(row.price) }, `ed-${row.id}`)}
-<p><button class="sc-btn sc-primary" type="submit">Save</button></p></form></details>
+<p><button class="sc-btn sc-primary" type="submit">Save</button></p></form></details>`}
 </li>`;
+    }
+
+    /** The listings grouped by how far the person got, with a jump bar: the owner's board and a shared one alike. */
+    function grouped(rows, o = {}) {
+        const groups = GROUP_ORDER.map((st) => ({ st, rows: rows.filter((x) => x.status === st) })).filter((g) => g.rows.length);
+        return html`<nav class="bd-summary" aria-label="The board by status">${groups.map((g) => html`<a class="bd-tab" href="#g-${g.st}">${GROUP_TITLE[g.st]} <b>${g.rows.length}</b></a>`)}</nav>
+${groups.map((g) => html`<section class="sc-sec" aria-labelledby="g-${g.st}"><h2 id="g-${g.st}">${GROUP_TITLE[g.st]} <span class="muted">${g.rows.length}</span></h2>
+<ul class="bd-list">${g.rows.map((row) => item(row, o))}</ul></section>`)}`;
+    }
+
+    /**
+     * Sharing, on the owner's board only while RENT_BOARD_SHARING is on: make a read-only link, or stop it. Each form
+     * names the account the page was made for (`board`), so a press after the browser switched accounts changes
+     * nothing on the account it is signed in as now (see forThisBoard).
+     */
+    function shareSection(share, owner) {
+        const ownerField = html`<input type="hidden" name="board" value="${owner}">`;
+        return html`<section class="sc-sec bd-share" aria-labelledby="h-share"><h2 id="h-share">Share your board</h2>
+${share ? html`<p>Anyone with this link can see the listings on your board and how far you got. Your notes are not shown.</p>
+<label for="bd-share-link">Your board's link</label>
+<input id="bd-share-link" class="bd-code" type="text" readonly spellcheck="false" value="${base()}/board/shared/${share.token}">
+<form class="inline" method="post" action="/board/share/stop">${ownerField}<button class="sc-btn" type="submit">Stop sharing</button></form>
+<p class="small muted">Shared since ${time(share.created_at)}. Stopping turns this link off at once; sharing again makes a new one.</p>`
+        : html`<p>Make a link that shows your board, read only, to someone you choose: a partner or a roommate. Your notes stay private, and you can stop sharing at any time.</p>
+<form class="inline" method="post" action="/board/share">${ownerField}<button class="sc-btn" type="submit">Make a share link</button></form>`}</section>`;
     }
 
     async function boardPage(req, res, { values = null, error = null, status = 200 } = {}) {
@@ -83,7 +109,7 @@ ${signInPrompt(fromQuery ? 'Sign in to keep this listing on your board.' : 'Your
             }, 401);
         }
         const rows = await board.list(s, requesterOf(req));
-        const groups = GROUP_ORDER.map((st) => ({ st, rows: rows.filter((x) => x.status === st) })).filter((g) => g.rows.length);
+        const share = config.boardSharing ? await board.shareOf(s, requesterOf(req)) : null;
         const v = values || fromQuery || {};
         return page(req, res, {
             title: 'Your board', crumbs, styles: [showcase.STYLESHEET], localStyles: ['css/board.css'],
@@ -91,14 +117,13 @@ ${signInPrompt(fromQuery ? 'Sign in to keep this listing on your board.' : 'Your
 <p class="sc-lede">The listings you found on any site, in one list: the link to each on its own site, your notes and how far you got. The listing, the messages and any payment stay on that site.</p>
 ${error ? notice(error, 'warn') : ''}
 ${fromQuery || error ? addForm(v, { fromPage: Boolean(fromQuery) }) : ''}
-${rows.length ? html`<nav class="bd-summary" aria-label="Your board by status">${groups.map((g) => html`<a class="bd-tab" href="#g-${g.st}">${GROUP_TITLE[g.st]} <b>${g.rows.length}</b></a>`)}</nav>
-${groups.map((g) => html`<section class="sc-sec" aria-labelledby="g-${g.st}"><h2 id="g-${g.st}">${GROUP_TITLE[g.st]} <span class="muted">${g.rows.length}</span></h2>
-<ul class="bd-list">${g.rows.map(item)}</ul></section>`)}
+${rows.length ? html`${grouped(rows)}
 <p class="small muted">${rows.length} of the ${board.MAX_ITEMS} listings a board holds.</p>`
         // UI note #260 (12-08): someone who already has a listing link was sent to the search first, and the form was below
         // the fold on a phone: Paste a listing link goes straight to it; searching is the other way in.
         : html`<div class="bd-empty"><p><b>Nothing on your board yet.</b></p><p><a class="sc-btn sc-primary" href="#h-add">Paste a listing link</a> <a class="sc-btn" href="/everywhere">Search every rental site</a></p><p class="muted">Found a place on another site? Keep it here with its link, rent and notes.</p></div>`}
 ${fromQuery || error ? '' : addForm(v)}
+${config.boardSharing && (rows.length || share) ? shareSection(share, requesterOf(req)) : ''}
 <section class="sc-sec" aria-labelledby="h-bm"><h2 id="h-bm">Keep listings from any site in one click</h2>
 <p><b>With the OpenVibe Companion</b> browser extension, press <i>Keep on my Rent board</i> on any listing's page. <a href="https://openvibe.coupons/companion">Get the Companion</a> (Chrome, Edge, Brave and Firefox; it reads the tab only when you open it).</p>
 <p><b>Or with a bookmark:</b> make a new bookmark in your browser and paste this as its address (URL). On a listing's page, open the bookmark: this page opens with the listing's link and title filled in.</p>
@@ -109,6 +134,62 @@ ${fromQuery || error ? '' : addForm(v)}
     }
 
     r.get('/board', (req, res) => boardPage(req, res));
+
+    // Sharing (RENT_BOARD_SHARING): registered before /board/:id, which would take "share" for an item's id.
+    // Making a link twice keeps the one link; stopping deletes it. With the switch off these routes are not there.
+    const sharingOn = (req, res, next) => (config.boardSharing ? next() : next('route'));
+    /**
+     * The form was made for the account signed in now. A board page opened as one account and pressed after the
+     * browser switched to another (the navbar's account switcher, a sign-in in another tab) would otherwise share,
+     * or stop sharing, the other account's board: it changes nothing and says so. A form without the field is
+     * refused the same way.
+     */
+    function forThisBoard(req, res) {
+        if (str((req.body || {}).board, 200) === requesterOf(req)) return true;
+        page(req, res, {
+            title: 'Signed in as someone else', crumbs,
+            body: html`<h1>You are signed in as someone else now</h1><p class="sc-lede">That page was made for another OpenVibe account, so nothing was shared or stopped. Open your board and try again.</p>
+<p><a class="sc-btn sc-primary" href="/board#h-share">Open your board</a></p>`,
+        }, 409);
+        return false;
+    }
+    r.post('/board/share', sharingOn, mustSignIn('/board'), budgeted('rent.board.write'), async (req, res) => {
+        if (!sameSite(req, res, '/board') || !forThisBoard(req, res)) return undefined;
+        await board.startSharing(s, requesterOf(req));
+        return res.redirect(303, '/board#h-share');
+    });
+    r.post('/board/share/stop', sharingOn, mustSignIn('/board'), budgeted('rent.board.write'), async (req, res) => {
+        if (!sameSite(req, res, '/board') || !forThisBoard(req, res)) return undefined;
+        await board.stopSharing(s, requesterOf(req));
+        return res.redirect(303, '/board#h-share');
+    });
+
+    /**
+     * A shared board, read only: looked up by its link on every visit, so a link its owner stopped (or an account
+     * erased) answers 404 at once. Never cached or indexed, and no referrer leaves it, so the link is not handed to
+     * the listing sites it points at. The owner's notes and name are not on it.
+     */
+    r.get('/board/shared/:token', sharingOn, async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        res.set('X-Robots-Tag', 'noindex, nofollow');
+        const subject = await board.sharedBy(s, req.params.token);
+        const sharedCrumbs = [{ label: 'Home', href: '/' }, { label: 'A shared board' }];
+        if (!subject) {
+            return page(req, res, {
+                title: 'This link does not work', crumbs: sharedCrumbs, noReferrer: true,
+                body: html`<h1>This link does not work</h1><p class="sc-lede">The person who shared this board may have stopped sharing it. Ask them for a new link.</p>
+<p><a class="sc-btn" href="/everywhere">Search every rental site</a></p>`,
+            }, 404);
+        }
+        const rows = await board.list(s, subject);
+        return page(req, res, {
+            title: 'A shared board', crumbs: sharedCrumbs, noReferrer: true, styles: [showcase.STYLESHEET], localStyles: ['css/board.css'],
+            body: html`<h1>A shared board</h1>
+<p class="sc-lede">Listings someone keeps on OpenVibe.Rent, shared with you, read only. Each opens on its own site. Their notes are not shown.</p>
+${rows.length ? grouped(rows, { shared: true }) : html`<div class="bd-empty"><p><b>Nothing on this board right now.</b></p></div>`}
+<p><a class="sc-btn" href="/board">Keep your own board</a></p>`,
+        });
+    });
 
     r.post('/board', mustSignIn('/board'), budgeted('rent.board.write'), async (req, res) => {
         if (!sameSite(req, res, '/board')) return undefined;

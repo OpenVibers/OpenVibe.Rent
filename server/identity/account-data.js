@@ -17,8 +17,8 @@
  * rent_listings(id) ON DELETE CASCADE in migrations/0002_rent.sql), which is right — a report about a listing that no
  * longer exists has nothing left to say. So does the AI screen's check of a listing (rent_listing_checks, migration
  * 0008): a staff-only moderation note about the listing, not a record of the person, gone with the listing and not
- * exported. Nothing here is a secret: no token, key or credential is stored, so every
- * column of the four tables may be exported.
+ * exported. The one key stored is the token of a shared board's link (rent_board_shares, migration 0015): its
+ * row is exported without it and erased with the account, which stops the link.
  */
 const { createAccountData, TOPICS } = require('openvibe-sdk/account-data');
 
@@ -32,6 +32,8 @@ const TABLES = [
     { table: 'rent_reports', subject: 'reporter', value: (usr) => `user:${usr}`, file: 'reports.json' },
     { table: 'rent_saved_searches', subject: 'subject', value: (usr) => `user:${usr}`, file: 'saved_searches.json' },
     { table: 'rent_board_items', subject: 'subject', value: (usr) => `user:${usr}`, file: 'board.json' },
+    // Whether the person shares their board, and since when; the link's token is a key, so it is never exported.
+    { table: 'rent_board_shares', subject: 'subject', value: (usr) => `user:${usr}`, file: 'board_share.json', columns: ['subject', 'created_at'] },
 ];
 
 /** The account-data handle for Rent's store (server/db.js createStore). */

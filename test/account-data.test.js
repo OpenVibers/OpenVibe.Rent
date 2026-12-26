@@ -100,6 +100,7 @@ async function seed(t) {
     await makeSearch(t, B, 'Bville');
     await makeBoardItem(t, A, 'a-board-item');
     await makeBoardItem(t, B, 'b-board-item');
+    await board.startSharing(t.ctx.s, `user:${A}`); // A shares their board: the link's token is never exported
     await makeReport(t, b.id, A, 'a-report-note');
     await makeReport(t, a.id, B, 'b-report-note');
     return { a, b };
@@ -132,7 +133,7 @@ async function seed(t) {
             assert.ok(part, 'the part was pushed to Network');
             assert.strictEqual(part.auth, 'Bearer tok_rent', 'with this service\'s own token');
             assert.strictEqual(part.body.subject, A);
-            assert.deepStrictEqual(part.body.files.map((f) => f.name).sort(), ['board.json', 'listings.json', 'reports.json', 'saved_searches.json']);
+            assert.deepStrictEqual(part.body.files.map((f) => f.name).sort(), ['board.json', 'board_share.json', 'listings.json', 'reports.json', 'saved_searches.json']);
             const body = JSON.stringify(part.body);
             assert.ok(body.includes('person-a'), 'person A\'s listing');
             assert.ok(body.includes('a-report-note'), 'person A\'s report');
@@ -143,6 +144,9 @@ async function seed(t) {
             assert.ok(!body.includes('b-report-note'), 'nobody else\'s report');
             assert.ok(!body.includes('Bville'), 'nobody else\'s saved search');
             assert.ok(!/token|secret|password/i.test(body), 'no secret is exported');
+            const shareToken = (await board.shareOf(t.ctx.s, `user:${A}`)).token;
+            assert.ok(!body.includes(shareToken), 'the shared board\'s link is not exported');
+            assert.strictEqual(part.body.files.find((f) => f.name === 'board_share.json').content.length, 1, 'that it is shared is');
         } finally { await t.close(); await stub.close(); }
     });
 
@@ -170,7 +174,8 @@ async function seed(t) {
 
             const confirmation = stub.calls.find((c) => c.url === `/internal/account-deletions/${DEL}/confirmations`);
             assert.ok(confirmation, 'the confirmation was sent');
-            assert.deepStrictEqual(confirmation.body.erased, { rent_listings: 1, rent_reports: 1, rent_saved_searches: 1, rent_board_items: 1 });
+            assert.deepStrictEqual(confirmation.body.erased, { rent_listings: 1, rent_reports: 1, rent_saved_searches: 1, rent_board_items: 1, rent_board_shares: 1 });
+            assert.strictEqual(await count('SELECT count(*)::int FROM rent_board_shares WHERE subject = $1', A), 0, 'the share link is off');
             assert.deepStrictEqual(confirmation.body.retained, {});
             assert.ok(!Number.isNaN(Date.parse(confirmation.body.completed_at)));
 

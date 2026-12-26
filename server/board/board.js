@@ -11,6 +11,7 @@
  *
  * At most MAX_ITEMS per person; one row per link (saving it again updates it).
  */
+const crypto = require('crypto');
 const listings = require('../listings/listings');
 const everywhere = require('../aggregate/everywhere');
 
@@ -123,10 +124,35 @@ async function update(s, id, patch) {
 
 const remove = (s, id, subject) => s.db.exec('DELETE FROM rent_board_items WHERE id = $1 AND subject = $2', [id, subject]);
 
+// ── sharing ─────────────────────────────────────────────────
+// One read-only link per board, made only when its owner asks (no row = not shared). Stopping deletes the row, so the
+// old link answers 404 at once; sharing again makes a new link. The shared page reads the board when it is opened, so
+// it shows what is on the board then, never the notes.
+
+const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
+
+const shareOf = (s, subject) => s.db.maybe('SELECT token, created_at FROM rent_board_shares WHERE subject = $1', [subject]);
+
+/** Turn sharing on, or keep the link there is: two clicks at once give one link, never two. */
+async function startSharing(s, subject) {
+    await s.db.query('INSERT INTO rent_board_shares (subject, token, created_at) VALUES ($1, $2, $3) ON CONFLICT (subject) DO NOTHING',
+        [subject, crypto.randomBytes(24).toString('base64url'), s.iso()]);
+    return shareOf(s, subject);
+}
+
+const stopSharing = (s, subject) => s.db.exec('DELETE FROM rent_board_shares WHERE subject = $1', [subject]);
+
+/** Whose board a link opens, or null when the link is malformed or its owner stopped sharing. */
+async function sharedBy(s, token) {
+    if (!SHARE_TOKEN_RE.test(String(token || ''))) return null;
+    const row = await s.db.maybe('SELECT subject FROM rent_board_shares WHERE token = $1', [String(token)]);
+    return row ? row.subject : null;
+}
+
 const toWire = (row) => ({
     id: row.id, url: row.url, site: row.site, site_name: siteName(row.site), title: row.title,
     price: row.price == null ? null : Number(row.price), currency: row.currency || null, period: row.period || null,
     place: row.place || null, notes: row.notes || null, status: row.status, created_at: row.created_at, updated_at: row.updated_at,
 });
 
-module.exports = { STATUSES, STATUS_TEXT, MAX_ITEMS, LIMITS, ID_RE, isItemId: (id) => ID_RE.test(String(id || '')), siteOf, siteName, withoutSiteSuffix, validate, list, get, count, save, update, remove, toWire };
+module.exports = { STATUSES, STATUS_TEXT, MAX_ITEMS, LIMITS, ID_RE, isItemId: (id) => ID_RE.test(String(id || '')), siteOf, siteName, withoutSiteSuffix, validate, list, get, count, save, update, remove, toWire, shareOf, startSharing, stopSharing, sharedBy };

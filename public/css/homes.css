@@ -15,6 +15,10 @@
 .homes-table th, .homes-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border, #1f2d47); }
 .homes-table td { text-align: right; font-variant-numeric: tabular-nums; }
 .homes-total th, .homes-total td { font-weight: 700; font-size: 1.05rem; }
+/* Homes posted by people on OpenVibe.Rent (server/homes/posted.js): cards like the context cards, a full-width title tap. */
+.homes-posted { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
+.homes-posted .homes-card p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.homes-posted-title { display: flex; align-items: center; min-height: 44px; font-weight: 700; overflow-wrap: anywhere; }
 /* /sources (server/homes/sources-page.js): one card per dataset, each a short list; every site link tagged. */
 .src-list { margin: 0; display: grid; gap: 8px; }
 .src-row { display: grid; gap: 2px; }
