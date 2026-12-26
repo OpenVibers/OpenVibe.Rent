@@ -129,7 +129,7 @@ const VIEW_MARKS = /data-ov-view(?:-count|-open)?=|data-ov-view-count>/;
                 assert.strictEqual(r.status, 200);
                 assert.ok(r.text.includes(`<main id="main" class="page" data-ov-view-open="${refOf(open)}">`), 'the page names its listing on <main>');
                 assert.strictEqual(count(r.text, /data-ov-view-open=/g), 1, 'one open');
-                assert.match(r.text, new RegExp(`posted <time [^>]*>[^<]*</time><span class="listing-views-at"> · <span data-ov-view-count="${refOf(open)}"></span></span> · expires`), 'the number by the posted time');
+                assert.match(r.text, new RegExp(`posted <time [^>]*>[^<]*</time> · expires <time [^>]*>[^<]*</time><span class="listing-views-at"> · <span data-ov-view-count="${refOf(open)}"></span></span></p>`), 'the number at the end of the dates line');
                 assert.ok(!/OpenVibeViews\.open/.test(r.text), 'no script of Rent\'s own opens it');
             }
         });

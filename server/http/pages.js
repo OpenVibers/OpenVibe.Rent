@@ -707,7 +707,7 @@ ${spans.length ? html`<ul class="check-quotes">${spans.map((x) => html`<li>“${
 <p class="listing-facts">${stateBadge(row.state)} <span class="badge">${listings.KIND_TEXT[row.kind] || row.kind}</span></p>
 <p class="listing-asking"><span class="listing-asking-label">Asking rent</span> ${priceOf(row)}</p>
 <p class="where"><b>${whereOf(row)}</b>${row.region ? html` <span class="muted small">(${row.region})</span>` : ''}${row.neighbourhood ? '' : html` <span class="muted small">— the neighbourhood is not given</span>`}</p>
-<p class="facts small muted">${row.bedrooms == null ? '' : html`${row.bedrooms} bedroom${Number(row.bedrooms) === 1 ? '' : 's'} · `}${row.available_from ? html`available from ${row.available_from} · ` : ''}posted ${time(row.created_at)}${view ? html`<span class="listing-views-at"> · <span data-ov-view-count="${view}"></span></span>` : ''} · ${row.state === 'expired' ? 'expired' : 'expires'} ${time(row.expires_at)}</p>
+<p class="facts small muted">${row.bedrooms == null ? '' : html`${row.bedrooms} bedroom${Number(row.bedrooms) === 1 ? '' : 's'} · `}${row.available_from ? html`available from ${row.available_from} · ` : ''}posted ${time(row.created_at)} · ${row.state === 'expired' ? 'expired' : 'expires'} ${time(row.expires_at)}${view ? html`<span class="listing-views-at"> · <span data-ov-view-count="${view}"></span></span>` : ''}</p>
 ${listingRentCheck(row, { fmr: ctx.fmr })}
 ${checkLine(check)}
 
