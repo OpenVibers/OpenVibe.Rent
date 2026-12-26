@@ -4,8 +4,10 @@
  * x method of the booted app is asked as four people, with real ids and nonsense ones, and no answer may carry what
  * that person must never see. Planted here: the service's OAuth client secret (a sentinel, for everyone); the
  * developer's board, saved search and session (for everyone else); a listing's contact link (for a stranger); a
- * report's note and reporter (for everyone but staff); and the report count of a listing (for everyone but its owner
- * and staff, as on the pages). The /auth routes sit behind the Rent/Homes host switch, which the walker cannot list,
+ * report's note and reporter (for everyone but staff); the report count of a listing (for everyone but its owner
+ * and staff, as on the pages); the developer's board share link (for everyone else); and the notes on another person's
+ * shared board (for everyone but its owner: the shared page never shows notes). Sharing is switched on here, so the
+ * shared page is walked with a real link and nonsense ones. The /auth routes sit behind the Rent/Homes host switch, which the walker cannot list,
  * so they are asked by name with a few unknown paths. The database and the log lines carry no sentinel either.
  *
  *   node test/security-secrets.test.js
@@ -18,6 +20,7 @@ const realCreate = appModule.createApp;
 appModule.createApp = async (...a) => { const built = await realCreate(...a); app = built.app; return built; };
 const { boot, check, done } = require('./helpers/boot');
 const { SAME, listing } = require('./helpers/rent');
+const board = require('../server/board/board');
 
 const OAUTH = 'sentinel-not-a-secret-oauth-client';
 const CONTACT = 'https://example.com/rooms/planted-contact-7c1e';
@@ -26,10 +29,11 @@ const BOARD_NOTES = 'planted-board-notes-51b2';
 const SAVED_Q = 'planted-saved-q-8d4e';
 const REPORT_NOTE = 'planted-report-note-2c7d';
 const REPORT_COUNT = '"report_count"';
+const SHARED_NOTES = 'planted-shared-notes-9e3a';
 const NONSENSE = ['nope', '\'"<x>'];
 
 (async () => {
-    const t = await boot({ env: { OV_OAUTH_CLIENT_SECRET: OAUTH } });
+    const t = await boot({ env: { OV_OAUTH_CLIENT_SECRET: OAUTH, RENT_BOARD_SHARING: '1' } });
     const [dev, other, reporter] = ['dev', 'other', 'reporter'].map((name) => t.network.addUser(name));
     const staff = t.network.addUser('root', { role: 'admin' });
     const devToken = t.network.userToken(dev);
@@ -39,15 +43,19 @@ const NONSENSE = ['nope', '\'"<x>'];
     const B = (await t.get('/api/v1/board', { as: dev, json: { url: BOARD_URL, title: 'Kept', notes: BOARD_NOTES }, headers: SAME })).json().id;
     const S = (await t.get('/api/v1/saved-searches', { as: dev, json: { q: SAVED_Q, city: 'Lisbon' }, headers: SAME })).json().id;
     const R = (await t.get(`/api/v1/listings/${L}/reports`, { as: reporter, json: { reason: 'scam', note: REPORT_NOTE }, headers: SAME })).json().report;
+    // Both boards are shared: the developer's link is theirs alone; the other person's is the real link the walk opens.
+    await t.get('/api/v1/board', { as: other, json: { url: 'https://example.org/other-find', title: 'Theirs', notes: SHARED_NOTES }, headers: SAME });
+    const DEV_SHARE = (await board.startSharing(t.ctx.s, `user:${dev.subject}`)).token;
+    const OTHER_SHARE = (await board.startSharing(t.ctx.s, `user:${other.subject}`)).token;
 
-    const devOnly = { board_url: BOARD_URL, board_notes: BOARD_NOTES, saved_query: SAVED_Q, dev_session: devToken };
+    const devOnly = { board_url: BOARD_URL, board_notes: BOARD_NOTES, saved_query: SAVED_Q, dev_session: devToken, dev_share: DEV_SHARE };
     const reportOnly = { report_note: REPORT_NOTE, reporter: R.reporter.id };
     const SECRETS = {
         OV_OAUTH_CLIENT_SECRET: OAUTH,
-        anonymous: { ...devOnly, ...reportOnly, contact_url: CONTACT, report_count: REPORT_COUNT },
-        dev: { ...reportOnly },
+        anonymous: { ...devOnly, ...reportOnly, contact_url: CONTACT, report_count: REPORT_COUNT, shared_notes: SHARED_NOTES },
+        dev: { ...reportOnly, shared_notes: SHARED_NOTES },
         other: { ...devOnly, ...reportOnly, report_count: REPORT_COUNT },
-        staff: { ...devOnly },
+        staff: { ...devOnly, shared_notes: SHARED_NOTES },
     };
     const IDENTITIES = {
         anonymous: null,
@@ -58,6 +66,7 @@ const NONSENSE = ['nope', '\'"<x>'];
     const params = (name, route) => {
         if (name === 'state') return ['tx', ...NONSENSE];
         if (name === 'city') return ['austin', ...NONSENSE];
+        if (name === 'token') return [OTHER_SHARE, 'a'.repeat(32), ...NONSENSE];
         if (name === 'id') return [/\/board\//.test(route.path) ? B : /\/saved/.test(route.path) ? S : L, ...NONSENSE];
         return undefined;
     };
@@ -76,6 +85,8 @@ const NONSENSE = ['nope', '\'"<x>'];
     const shown = {
         owner: (await t.get(`/api/v1/listings/${L}`, { as: dev })).text,
         mine: (await t.get('/api/v1/board', { as: dev })).text + (await t.get('/api/v1/saved-searches', { as: dev })).text,
+        devBoard: (await t.get('/board', { as: dev })).text,
+        otherBoard: (await t.get('/api/v1/board', { as: other })).text,
         queue: (await t.get('/api/v1/staff/reports?state=all', { as: staff })).text,
     };
     // Reads first, on the real rows; then every write too (the developer's deletes come last).
@@ -92,9 +103,14 @@ const NONSENSE = ['nope', '\'"<x>'];
         assert.strictEqual(cell('dev', '/api/v1/board').status, 200, 'dev is signed in');
         assert.strictEqual(cell('other', '/api/v1/staff/reports').status, 403, 'other is not staff');
         assert.strictEqual(cell('staff', '/api/v1/staff/reports').status, 200, 'staff is');
+        assert.ok(reads.routes.some((r) => r.method === 'GET' && r.path === '/board/shared/:token'), 'the shared board page is walked');
+        assert.strictEqual(cell('anonymous', `/board/shared/${OTHER_SHARE}`).status, 200, 'a real share link opens the board');
+        assert.strictEqual(cell('anonymous', `/board/shared/${'a'.repeat(32)}`).status, 404, 'an unknown one does not');
         // Each planted secret is one a route really answers to the person allowed to see it.
         assert.ok(shown.owner.includes(CONTACT) && shown.owner.includes(REPORT_COUNT), 'the owner reads the contact link and the count');
         assert.ok([BOARD_URL, BOARD_NOTES, SAVED_Q].every((v) => shown.mine.includes(v)), 'dev reads their board and searches');
+        assert.ok(shown.devBoard.includes(`/board/shared/${DEV_SHARE}`), 'dev reads their own share link');
+        assert.ok(shown.otherBoard.includes(SHARED_NOTES), 'the other person reads the notes on their own board');
         assert.ok(shown.queue.includes(REPORT_NOTE) && shown.queue.includes(R.reporter.id), 'staff read the note and the reporter');
     });
 
