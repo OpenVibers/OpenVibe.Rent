@@ -59,6 +59,12 @@ const ID_RE = {
 const isListingId = (id) => ID_RE.listing.test(String(id || ''));
 const isReportId = (id) => ID_RE.report.test(String(id || ''));
 const isSavedId = (id) => ID_RE.saved.test(String(id || ''));
+/**
+ * Whether anyone may read this listing now: active and inside its days. The expiry sweep runs on a timer, so a row can
+ * still say active after expires_at; search (store.buildWhere), the search index and views stop it at the deadline, and
+ * so do a direct link and the API. Its owner and staff can still open it as they open an expired one.
+ */
+const isPublicNow = (row, nowMs) => Boolean(row) && row.state === 'active' && new Date(row.expires_at).getTime() > nowMs;
 
 /** Plain text as it will be stored: CRLF normalised, no control characters (keeping tab and newline), trimmed. */
 function cleanText(value, max) {
@@ -314,7 +320,7 @@ module.exports = {
     KINDS, PERIODS, STATES, REASONS, CURRENCIES, COUNTRIES, LIMITS,
     EXPIRY_DAYS, MAX_ACTIVE, MAX_PER_DAY, HIDE_AT_REPORTS, PAGE_SIZE, MAX_PRICE, SAFETY,
     KIND_TEXT, PERIOD_TEXT,
-    isListingId, isReportId, isSavedId, isState, isReason, isCurrency, isCountry,
+    isListingId, isReportId, isSavedId, isPublicNow, isState, isReason, isCurrency, isCountry,
     cleanText, looksLikeStreetAddress, STREET_REFUSAL, validate, validateReport,
     normalizeFilters, filtersKey, filtersToQuery, priceText, toWire, toWireReport, toWireSaved,
 };

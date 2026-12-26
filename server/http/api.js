@@ -143,8 +143,9 @@ function createApi(ctx) {
 
     // ── Reading listings ────────────────────────────────────
     const mine = (req, row) => Boolean(row) && row.owner === personOf(req);
-    /** Active, or the caller's own, or staff: what a hidden, expired or removed listing answers to. */
-    const visible = (req, row) => Boolean(row) && (row.state === 'active' || mine(req, row) || isStaff(req.principal));
+    /** Active and inside its days (as search lists it), or the caller's own, or staff: what a hidden, expired or removed
+     *  listing, and one past its days that the sweep has not marked yet, answers to. */
+    const visible = (req, row) => Boolean(row) && (listings.isPublicNow(row, s.now()) || mine(req, row) || isStaff(req.principal));
 
     /** Load one listing for a route. Answers the row, or writes the problem and answers null. */
     async function load(req, res, { needVisible = true } = {}) {
@@ -270,7 +271,7 @@ function createApi(ctx) {
     r.post('/listings/:id/reports', person, limits.budget('rent.listing.report'), async (req, res) => {
         const row = await load(req, res);
         if (!row) return undefined;
-        if (row.state !== 'active') return problem(req, res, 404, 'listing.not_found', 'No such listing.');
+        if (!listings.isPublicNow(row, s.now())) return problem(req, res, 404, 'listing.not_found', 'No such listing.');
         if (mine(req, row)) return problem(req, res, 403, 'listing.own', 'You cannot report your own listing.');
         const check = listings.validateReport(req.body || {});
         if (!check.ok) return problem(req, res, 422, check.code, check.detail);
