@@ -36,7 +36,15 @@ const store = require('../server/listings/store');
         assert.strictEqual(body.report.note, 'They asked for a deposit over the phone.');
         assert.strictEqual(body.report.reporter.type, 'user');
         assert.strictEqual(body.hidden, false, 'one report does not hide anything');
-        assert.strictEqual(body.listing.report_count, 1);
+        assert.strictEqual(body.listing.report_count, undefined, 'the reporter is not told how many reports it has');
+        assert.strictEqual((await t.get(`/api/v1/listings/${ID}`, { as: kim })).json().report_count, 1, 'its owner is');
+        assert.strictEqual((await t.get(`/api/v1/listings/${ID}`, { as: ada })).json().report_count, 1, 'and staff are');
+        for (const as of [null, sam, jo]) {
+            const one = await t.get(`/api/v1/listings/${ID}`, as ? { as } : {});
+            assert.strictEqual(one.json().report_count, undefined, 'nobody else reads the count, one listing at a time');
+            const found = (await t.get('/api/v1/listings?limit=60', as ? { as } : {})).json().listings.find((x) => x.id === ID);
+            assert.strictEqual(found.report_count, undefined, 'nor in search');
+        }
         assert.ok(inSearch(), 'still listed');
     });
 
@@ -71,7 +79,7 @@ const store = require('../server/listings/store');
         assert.strictEqual(third.status, 201, third.text);
         assert.strictEqual(third.json().hidden, true);
         assert.strictEqual(third.json().listing.state, 'hidden');
-        assert.strictEqual(third.json().listing.report_count, 3);
+        assert.strictEqual((await t.get(`/api/v1/listings/${ID}`, { as: ada })).json().report_count, 3);
         assert.strictEqual(await inSearch(), false, 'hidden leaves search');
         assert.strictEqual((await t.get(`/api/v1/listings/${ID}`)).status, 404, '404 for a stranger');
         assert.strictEqual((await t.get(`/api/v1/listings/${ID}`, { as: kim })).status, 200, 'the owner still reads it');
@@ -108,7 +116,7 @@ const store = require('../server/listings/store');
         const fourth = await report({ reason: 'scam' }, { as: nia });
         assert.strictEqual(fourth.status, 201, 'a listing a member of staff restored can be reported again');
         assert.strictEqual(fourth.json().hidden, false, 'the threshold is crossed once, not on every report past it');
-        assert.strictEqual(fourth.json().listing.report_count, 4, 'it is recorded, and staff still see it');
+        assert.strictEqual((await t.get(`/api/v1/listings/${ID}`, { as: gil })).json().report_count, 4, 'it is recorded, and staff still see it');
         assert.strictEqual(await inSearch(), true);
         const active = await t.get('/api/v1/staff/reports?state=active', { as: gil });
         assert.strictEqual(active.json().queue.some((x) => x.listing.id === ID), true, 'and it stays in the queue for staff');
