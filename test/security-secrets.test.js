@@ -1,51 +1,123 @@
 'use strict';
 /**
- * The service's own secrets never leave in a response, an event or a log line (roadmap WS-R task 5, the
- * internal-secret class). Its environment holds one: its Network OAuth client secret, a sentinel here. Every route
- * the booted app has (listed from Express's router stack) is requested as anonymous, a signed-in person and a Network
- * admin with real and nonsense ids, plus the sign-in callback with a forged code (it posts the client secret to
- * Network), unknown paths and every write route with a broken body. No body or header may carry it, nor may the
- * database or the captured log lines.
+ * The security walk (roadmap WS-R task 5), through the shared walker (openvibe-sdk/testing crawlRoutes): every route
+ * x method of the booted app is asked as four people, with real ids and nonsense ones, and no answer may carry what
+ * that person must never see. Planted here: the service's OAuth client secret (a sentinel, for everyone); the
+ * developer's board, saved search and session (for everyone else); a listing's contact link (for a stranger); a
+ * report's note and reporter (for everyone but staff); and the report count of a listing (for everyone but its owner
+ * and staff, as on the pages). The /auth routes sit behind the Rent/Homes host switch, which the walker cannot list,
+ * so they are asked by name with a few unknown paths. The database and the log lines carry no sentinel either.
  *
  *   node test/security-secrets.test.js
  */
 const assert = require('assert');
+const { crawlRoutes } = require('openvibe-sdk/testing');
 const appModule = require('../server/app');
-let capturedApp = null;
+let app = null;
 const realCreate = appModule.createApp;
-appModule.createApp = async (...a) => { const built = await realCreate(...a); capturedApp = built.app; return built; };
+appModule.createApp = async (...a) => { const built = await realCreate(...a); app = built.app; return built; };
 const { boot, check, done } = require('./helpers/boot');
-const { getPaths, crawl, listRoutes, expand, leaks, nextAddress } = require('./security-crawl');
+const { SAME, listing } = require('./helpers/rent');
 
-const SECRETS = { OV_OAUTH_CLIENT_SECRET: 'sentinel-not-a-secret-oauth-client' };
+const OAUTH = 'sentinel-not-a-secret-oauth-client';
+const CONTACT = 'https://example.com/rooms/planted-contact-7c1e';
+const BOARD_URL = 'https://example.org/planted-board-3f9a';
+const BOARD_NOTES = 'planted-board-notes-51b2';
+const SAVED_Q = 'planted-saved-q-8d4e';
+const REPORT_NOTE = 'planted-report-note-2c7d';
+const REPORT_COUNT = '"report_count"';
+const NONSENSE = ['nope', '\'"<x>'];
 
 (async () => {
-    const t = await boot({ env: SECRETS });
-    const dev = t.network.addUser('dev');
+    const t = await boot({ env: { OV_OAUTH_CLIENT_SECRET: OAUTH } });
+    const [dev, other, reporter] = ['dev', 'other', 'reporter'].map((name) => t.network.addUser(name));
     const staff = t.network.addUser('root', { role: 'admin' });
+    const devToken = t.network.userToken(dev);
 
-    await check('every GET route, as three people, with real and nonsense ids: no sentinel', async () => {
-        const nonsense = ['nope', "'\"<x>", 'x'.repeat(300)];
-        const values = () => ['rent-id', ...nonsense];
-        const paths = getPaths(capturedApp, values, {
-            query: 'q=x&code=forged&state=forged&next=%2F',
-            extra: ['/api/health', '/api/ready', '/metrics', '/release.json', '/auth/callback?code=forged&state=forged', '/callback?code=forged&state=forged', '/api/nope', '/nope', '/.env', '/api/%'],
-        });
-        const r = await crawl(t, paths, { anonymous: null, dev, staff }, () => SECRETS);
-        assert.ok(r.answered >= paths.length * 2, `${r.answered} answers`);
-        assert.deepStrictEqual(r.found, []);
+    // Real rows of the developer's, and one report of somebody else's on the listing.
+    const L = (await t.get('/api/v1/listings', { as: dev, json: listing({ contact_url: CONTACT }), headers: SAME })).json().id;
+    const B = (await t.get('/api/v1/board', { as: dev, json: { url: BOARD_URL, title: 'Kept', notes: BOARD_NOTES }, headers: SAME })).json().id;
+    const S = (await t.get('/api/v1/saved-searches', { as: dev, json: { q: SAVED_Q, city: 'Lisbon' }, headers: SAME })).json().id;
+    const R = (await t.get(`/api/v1/listings/${L}/reports`, { as: reporter, json: { reason: 'scam', note: REPORT_NOTE }, headers: SAME })).json().report;
+
+    const devOnly = { board_url: BOARD_URL, board_notes: BOARD_NOTES, saved_query: SAVED_Q, dev_session: devToken };
+    const reportOnly = { report_note: REPORT_NOTE, reporter: R.reporter.id };
+    const SECRETS = {
+        OV_OAUTH_CLIENT_SECRET: OAUTH,
+        anonymous: { ...devOnly, ...reportOnly, contact_url: CONTACT, report_count: REPORT_COUNT },
+        dev: { ...reportOnly },
+        other: { ...devOnly, ...reportOnly, report_count: REPORT_COUNT },
+        staff: { ...devOnly },
+    };
+    const IDENTITIES = {
+        anonymous: null,
+        dev: { cookie: `rent_at=${devToken}` },
+        other: { cookie: t.signIn(other) },
+        staff: { cookie: t.signIn(staff) },
+    };
+    const params = (name, route) => {
+        if (name === 'state') return ['tx', ...NONSENSE];
+        if (name === 'city') return ['austin', ...NONSENSE];
+        if (name === 'id') return [/\/board\//.test(route.path) ? B : /\/saved/.test(route.path) ? S : L, ...NONSENSE];
+        return undefined;
+    };
+    const walk = (writes) => crawlRoutes(app, {
+        identities: IDENTITIES,
+        secrets: SECRETS,
+        fixtures: { params, query: 'q=x&code=forged&state=forged&next=%2F' },
+        // Writes look like the browser's own (the site's origin), and a report is well-formed, so the answer to the
+        // person reporting is really read.
+        writes: writes && { origin: t.config.baseUrl, body: (route) => (/\/reports$/.test(route.path) ? { reason: 'scam', note: 'walk' } : {}) },
+    });
+    const findings = (report) => report.cells.filter((c) => c.leaks.length || (c.status >= 500 && c.route !== '/api/ready'))
+        .map((c) => `${c.identity} ${c.method} ${c.path} → ${c.status} ${c.leaks.join(',')}`);
+
+    // What the people allowed to see the planted values read, before the walk's writes delete the rows.
+    const shown = {
+        owner: (await t.get(`/api/v1/listings/${L}`, { as: dev })).text,
+        mine: (await t.get('/api/v1/board', { as: dev })).text + (await t.get('/api/v1/saved-searches', { as: dev })).text,
+        queue: (await t.get('/api/v1/staff/reports?state=all', { as: staff })).text,
+    };
+    // Reads first, on the real rows; then every write too (the developer's deletes come last).
+    const reads = await walk(false);
+    const all = await walk(true);
+
+    await check('the walk is wired to this site: its routes, four real people, real ids and secrets a route really shows', async () => {
+        const has = (method, path) => reads.routes.some((r) => r.method === method && r.path === path);
+        assert.ok(has('GET', '/api/v1/listings/:id') && has('GET', '/listings/:id') && has('GET', '/in/:state/:city'), 'API and page routes are walked');
+        assert.ok(all.routes.some((r) => r.method === 'POST' && r.path === '/api/v1/listings/:id/reports'), 'the write routes too');
+        const cell = (who, path) => reads.cells.find((c) => c.identity === who && c.path === `${path}?q=x&code=forged&state=forged&next=%2F`);
+        assert.strictEqual(cell('anonymous', `/api/v1/listings/${L}`).status, 200, 'a real listing id');
+        assert.strictEqual(cell('anonymous', '/api/v1/board').status, 401, 'anonymous is nobody');
+        assert.strictEqual(cell('dev', '/api/v1/board').status, 200, 'dev is signed in');
+        assert.strictEqual(cell('other', '/api/v1/staff/reports').status, 403, 'other is not staff');
+        assert.strictEqual(cell('staff', '/api/v1/staff/reports').status, 200, 'staff is');
+        // Each planted secret is one a route really answers to the person allowed to see it.
+        assert.ok(shown.owner.includes(CONTACT) && shown.owner.includes(REPORT_COUNT), 'the owner reads the contact link and the count');
+        assert.ok([BOARD_URL, BOARD_NOTES, SAVED_Q].every((v) => shown.mine.includes(v)), 'dev reads their board and searches');
+        assert.ok(shown.queue.includes(REPORT_NOTE) && shown.queue.includes(R.reporter.id), 'staff read the note and the reporter');
     });
 
-    await check('every write route with a broken body, anonymous and as the developer: no sentinel', async () => {
+    await check('every route x method, as four people, with real and nonsense ids: every cell asked, nothing leaks', async () => {
+        for (const report of [reads, all]) {
+            report.assert();
+            assert.deepStrictEqual(findings(report), [], 'a secret in an answer, or a server error');
+            assert.deepStrictEqual(report.leaked, []);
+        }
+        process.stdout.write(`  ${reads.cells.length} reads, ${all.cells.length} reads and writes, as ${all.identities.length} people\n`);
+    });
+
+    await check('the /auth routes and unknown paths, as four people: nothing leaks', async () => {
+        const paths = ['/auth/login?next=%2F', '/auth/callback?code=forged&state=forged', '/auth/logout', '/auth/me', '/auth/navbar-token', '/api/nope', '/nope', '/.env', '/api/%'];
         const found = [];
-        const values = () => ['x'];
-        for (const route of listRoutes(capturedApp)) {
-            for (const method of route.methods.filter((m) => ['post', 'put', 'patch', 'delete'].includes(m))) {
-                for (const p of expand(route.path, values)) {
-                    for (const as of [null, dev]) {
-                        const r = await t.get(p, { method: method.toUpperCase(), ...(as ? { as } : {}), body: '{"broken": ', headers: { 'content-type': 'application/json', 'x-forwarded-for': nextAddress() } });
-                        for (const l of leaks(r, SECRETS)) found.push(`${method} ${p} → ${r.status} carries ${l.label}`);
-                    }
+        for (const [who, as] of Object.entries({ anonymous: null, dev, other, staff })) {
+            const secrets = Object.entries({ OAUTH, ...(typeof SECRETS[who] === 'object' ? SECRETS[who] : {}) });
+            for (const p of paths) {
+                for (const method of ['GET', 'POST']) {
+                    const r = await t.get(p, { method, ...(as ? { as } : {}), headers: { origin: t.config.baseUrl, ...SAME } });
+                    const text = r.text + [...r.headers.entries()].join('\n');
+                    for (const [name, value] of secrets) if (text.includes(value)) found.push(`${who} ${method} ${p} carries ${name}`);
+                    if (r.status >= 500) found.push(`${who} ${method} ${p} → ${r.status}`);
                 }
             }
         }
@@ -53,8 +125,7 @@ const SECRETS = { OV_OAUTH_CLIENT_SECRET: 'sentinel-not-a-secret-oauth-client' }
     });
 
     await check('the database and the captured log lines carry no sentinel', async () => {
-        const text = await t.dbDump() + t.logs();
-        for (const [k, v] of Object.entries(SECRETS)) assert.ok(!text.includes(v), `${k} in the database or the logs`);
+        assert.ok(!(await t.dbDump() + t.logs()).includes(OAUTH), 'the OAuth client secret in the database or the logs');
     });
 
     await t.close();

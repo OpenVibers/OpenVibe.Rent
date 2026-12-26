@@ -96,7 +96,7 @@ plainly that Rent takes no payment from either side of a listing.
 ## API (`/api/v1`)
 
 `GET /ping`, `GET /housing?q=&kind=`, `GET /listings?q=&kind=&city=&country=&min=&max=&period=&limit=&before=`,
-`GET /listings/:id` (contact link only for a signed-in person), `POST /listings`, `PATCH|DELETE /listings/:id`,
+`GET /listings/:id` (contact link only for a signed-in person, report count only for its owner and staff), `POST /listings`, `PATCH|DELETE /listings/:id`,
 `POST /listings/:id/renew`, `POST /listings/:id/reports`,
 `GET|POST /saved-searches`, `DELETE /saved-searches/:id`, `GET|POST /board`, `PATCH|DELETE /board/:id`,
 staff: `GET /staff/reports`, `POST /listings/:id/state`. Machine endpoints `/api/health`, `/api/ready`,

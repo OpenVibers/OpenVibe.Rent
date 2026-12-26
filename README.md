@@ -233,7 +233,7 @@ edit, report or save anything here — a listing is somebody's own — so no rou
 | `GET /ping` | anyone | liveness |
 | `GET /housing` | anyone | "Affordable housing near you": `q` (a city, ZIP code or address) and optional `kind` (comma-separated from `public_housing`, `lihtc`, `multifamily`, `housing_authority`, `counseling`); answers the geocoded `location` and normalised `results` (name, address, distance, units, phone, authority/agency, source), grouped and distance-sorted |
 | `GET /listings` | anyone | search: `q`, `kind`, `city`, `country`, `min`, `max`, `period`, `limit`, `before`; answers `listings`, `next`, `facets` |
-| `GET /listings/:id` | anyone | one listing; `contact_url` only when the caller is a signed-in person |
+| `GET /listings/:id` | anyone | one listing; `contact_url` only when the caller is a signed-in person, `report_count` only for its owner and staff |
 | `POST /listings` | person | post one (201 + `Location`); 422 on a bad field, 429 on a cap |
 | `PATCH /listings/:id` | owner | edit it, or `{ "state": "hidden" \| "active" }`; showing a hidden one counts against the 10 active (429 `listing.limit_active`) |
 | `DELETE /listings/:id` | owner | delete it (204) |

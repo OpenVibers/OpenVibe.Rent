@@ -4,7 +4,7 @@
  * /api/v1 — OpenVibe.Rent's API.
  *
  *   GET    /listings               public   search active listings: q, kind, city, country, min, max, period
- *   GET    /listings/:id           public   one listing (contact_url only for a signed-in person)
+ *   GET    /listings/:id           public   one listing (contact_url only for a signed-in person, report_count only for its owner and staff)
  *   POST   /listings               person   post a listing (never an app or a service)
  *   PATCH  /listings/:id           owner    edit it, or hide and show it again
  *   DELETE /listings/:id           owner    delete it
@@ -145,6 +145,8 @@ function createApi(ctx) {
     const mine = (req, row) => Boolean(row) && row.owner === personOf(req);
     /** Active, or the caller's own, or staff: what a hidden, expired or removed listing answers to. */
     const visible = (req, row) => Boolean(row) && (row.state === 'active' || mine(req, row) || isStaff(req.principal));
+    /** The report count is for the listing's owner and staff only, as on the pages: never for the public. */
+    const reportsFor = (req, row) => mine(req, row) || isStaff(req.principal);
 
     /** Load one listing for a route. Answers the row, or writes the problem and answers null. */
     async function load(req, res, { needVisible = true } = {}) {
@@ -198,7 +200,7 @@ function createApi(ctx) {
         return res.json({
             filters,
             count: out.rows.length,
-            listings: out.rows.map((row) => listings.toWire(row, { contact })),
+            listings: out.rows.map((row) => listings.toWire(row, { contact, reports: reportsFor(req, row) })),
             next: out.next,
             facets: await store.facets(s, filters),
             note: 'Active listings only, newest first. Facets count the same filters, each without its own dimension.',
@@ -208,7 +210,7 @@ function createApi(ctx) {
     r.get('/listings/:id', limits.reads('rent.listing.read'), async (req, res) => {
         const row = await load(req, res);
         if (!row) return undefined;
-        return res.json(listings.toWire(row, { contact: Boolean(personOf(req)) }));
+        return res.json(listings.toWire(row, { contact: Boolean(personOf(req)), reports: reportsFor(req, row) }));
     });
 
     // ── Posting and owning ──────────────────────────────────
@@ -218,7 +220,7 @@ function createApi(ctx) {
         const made = await service.create(s, req.principal.requester, check.fields);
         if (!made.ok) return problem(req, res, 429, made.code, made.detail);
         res.set('Location', `/api/v1/listings/${made.row.id}`);
-        return res.status(201).json(listings.toWire(made.row, { contact: true }));
+        return res.status(201).json(listings.toWire(made.row, { contact: true, reports: true }));
     });
 
     /** Renewing an expired listing or showing a hidden one makes it active, so it counts against the 10-active cap. */
@@ -248,7 +250,7 @@ function createApi(ctx) {
             },
         });
         if (!out.ok) return problem(req, res, RENEW_STATUS[out.code] || 409, out.code, out.detail);
-        return res.json(listings.toWire(out.row, { contact: true }));
+        return res.json(listings.toWire(out.row, { contact: true, reports: true }));
     });
 
     r.delete('/listings/:id', person, async (req, res) => {
@@ -263,7 +265,7 @@ function createApi(ctx) {
         if (!row) return undefined;
         const out = await service.renew(s, req.principal.requester, row.id);
         if (!out.ok) return problem(req, res, RENEW_STATUS[out.code] || 409, out.code, out.detail);
-        return res.json(listings.toWire(out.row, { contact: true }));
+        return res.json(listings.toWire(out.row, { contact: true, reports: true }));
     });
 
     // ── Reports ─────────────────────────────────────────────
@@ -373,7 +375,7 @@ function createApi(ctx) {
         const out = await store.staffQueue(s, { state, ...pageOpts(req.query) });
         const queue = [];
         for (const row of out.rows) {
-            queue.push({ listing: listings.toWire(row), reports: (await store.reportsFor(s, row.id)).map(listings.toWireReport) });
+            queue.push({ listing: listings.toWire(row, { reports: true }), reports: (await store.reportsFor(s, row.id)).map(listings.toWireReport) });
         }
         return res.json({ filter: { state }, counts: await store.staffCounts(s), queue, next: out.next });
     });
@@ -383,7 +385,7 @@ function createApi(ctx) {
         if (!row) return undefined;
         const state = String((req.body || {}).state || '');
         if (!['active', 'hidden', 'removed'].includes(state)) return problem(req, res, 422, 'listing.invalid', 'state: active, hidden or removed');
-        return res.json(listings.toWire(await store.setState(s, row.id, state)));
+        return res.json(listings.toWire(await store.setState(s, row.id, state), { reports: true }));
     });
 
     return r;

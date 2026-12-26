@@ -265,9 +265,11 @@ function priceText(row) {
 
 /**
  * A listing row → the JSON the API answers with. contact_url is included only when the caller is a signed-in
- * person: the whole point of the field is that a stranger cannot harvest it from a public page.
+ * person: the whole point of the field is that a stranger cannot harvest it from a public page. report_count is
+ * included only for its owner and staff (`reports: true`), the same people the pages show it to: the count of
+ * reports is never shown to the public.
  */
-function toWire(row, { contact = false } = {}) {
+function toWire(row, { contact = false, reports = false } = {}) {
     if (!row) return null;
     return {
         id: row.id,
@@ -285,7 +287,7 @@ function toWire(row, { contact = false } = {}) {
         available_from: row.available_from || null,
         contact_url: contact ? (row.contact_url || null) : undefined,
         state: row.state,
-        report_count: Number(row.report_count || 0),
+        report_count: reports ? Number(row.report_count || 0) : undefined,
         created_at: row.created_at,
         updated_at: row.updated_at,
         expires_at: row.expires_at,
