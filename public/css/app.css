@@ -52,6 +52,13 @@ form.inline { display: inline; }
 .listing-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
 .chip { font-size: .75rem; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); color: var(--text-secondary, #96a7c2); white-space: nowrap; }
 .listing-age { font-size: .78rem; color: var(--text-muted, #7386a3); }
+/* Views (ov-views.js): an empty place and its " · " take no room; the number keeps its time's size and colour, and never
+   stands alone on a line. */
+.listing-views-at:has(> [data-ov-view-count]:empty), .ovk-card-meta > [data-ov-view-count]:empty { display: none; }
+.listing-age, .listing-views-at { white-space: nowrap; }
+.listing-age > [data-ov-view-count]:not(:empty) { margin-left: .35em; }
+.listing-age > [data-ov-view-count]:not(:empty)::before { content: "·"; }
+.ovk-card-meta > [data-ov-view-count]::before { margin-right: .1em; }
 .listing-price { text-align: right; }
 .listing-price .price { font-size: 1.02rem; color: var(--text-primary, #e6edf7); }
 .price { white-space: nowrap; }

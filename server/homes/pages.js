@@ -152,9 +152,9 @@ ${raw(showcase.cta({ title: 'Renting instead?', text: 'OpenVibe.Rent opens every
             ? notice('Homes posted on OpenVibe.Rent can\'t be shown right now. This is not an empty list: try again in a few minutes.', 'warn')
             : posted.state === 'empty'
                 ? html`<p class="muted">Nobody has posted one for sale in ${label} on OpenVibe.Rent yet.</p>`
-                : html`<ul class="homes-posted">${posted.items.map((i) => html`<li class="homes-card"><a class="homes-posted-title" href="${config.baseUrl}/listings/${i.id}">${i.title}</a>
+                : html`<ul class="homes-posted">${posted.items.map((i) => html`<li class="homes-card"${i.view ? html` data-ov-view="${i.view}"` : ''}><a class="homes-posted-title" href="${config.baseUrl}/listings/${i.id}">${i.title}</a>
 <p><b>${i.price}</b> · ${[i.neighbourhood, i.city].filter(Boolean).join(', ')}${i.bedrooms != null ? ` · ${i.bedrooms} bedroom${i.bedrooms === 1 ? '' : 's'}` : ''}</p>
-<p class="small muted">Posted on OpenVibe.Rent</p></li>`)}</ul>
+<p class="small muted">Posted on OpenVibe.Rent${i.view ? html`<span class="listing-views-at"> · <span data-ov-view-count></span></span>` : ''}</p></li>`)}</ul>
 <p><a href="${all}">Everything for sale in ${city} on OpenVibe.Rent</a></p>`;
         return html`<section class="sc-sec" aria-labelledby="h-posted"><h2 id="h-posted">Posted by people on OpenVibe.Rent</h2>
 ${body}
