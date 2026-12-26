@@ -17,7 +17,7 @@ const listings = require('./listings');
 
 /** Whether everyone may see this listing now, so that it is counted and its number shown. */
 function counted(row, nowMs) {
-    return Boolean(row) && listings.isListingId(row.id) && row.state === 'active' && new Date(row.expires_at).getTime() > nowMs;
+    return Boolean(row) && listings.isListingId(row.id) && listings.isPublicNow(row, nowMs);
 }
 
 /** "rent:listing:<id>", or null for a listing that is not counted. */

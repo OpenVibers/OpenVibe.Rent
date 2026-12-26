@@ -6,12 +6,46 @@
  *     data-ov-view="rent:listing:<id>" and has one <span data-ov-view-count> in its meta line, after the time;
  *   - the listing's page says what it shows on <main> (data-ov-view-open), once, with its number by the posted time, and
  *     no script of Rent's own opens it;
+ *   - the pinned openvibe-shared client, run on that page as served, sends the open itself (4.532.0: <main data-ov-view-open>);
  *   - a hidden, removed or expired listing (its owner or staff can still open it), and one whose 30 days ran out while
- *     the sweep has not marked it yet, carries neither, on the page and on a card.
+ *     the sweep has not marked it yet, carries neither, on the page and on a card;
+ *   - a listing whose 30 days ran out is gone for everyone else at the deadline, as in search, even while the sweep has
+ *     not marked it yet: the page, the API and a report answer 404.
  */
 const assert = require('assert');
+const vm = require('vm');
+const { parseHTML } = require('linkedom');
 const { boot, check, done } = require('./helpers/boot');
-const { post } = require('./helpers/rent');
+const { post, SAME } = require('./helpers/rent');
+
+/**
+ * Runs the ov-views.js this server serves (/shared, the pinned openvibe-shared) on a page's HTML, as a browser on
+ * openvibe.rent would, with no real timer and no network: answers the events it posts to Media once the page is left.
+ */
+function viewsClientOn(pageHtml, clientJs) {
+    const { document } = parseHTML(pageHtml);
+    const posted = [];
+    const listeners = {};
+    const ctx = vm.createContext({
+        document,
+        location: { hostname: 'openvibe.rent' },
+        navigator: {},
+        sessionStorage: { getItem: () => null, setItem: () => {} },
+        crypto: require('crypto').webcrypto,
+        setTimeout: () => 0, clearTimeout: () => {},   // nothing runs later: only what the page does at once, then pagehide
+        addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+        removeEventListener: () => {},
+        fetch: (url, init) => { posted.push({ url: String(url), init }); return new Promise(() => {}); },
+    });
+    vm.runInContext(clientJs, ctx);
+    return {
+        leave() {
+            for (const fn of listeners.pagehide || []) fn({ type: 'pagehide', persisted: false });
+            return posted.filter((p) => p.url === 'https://openvibe.media/api/v1/views' && p.init && p.init.method === 'POST')
+                .flatMap((p) => JSON.parse(p.init.body).events.map((e) => ({ ...e, credentials: p.init.credentials, auth: (p.init.headers || {}).Authorization })));
+        },
+    };
+}
 
 const nominatimSlc = [{
     lat: '40.7596198', lon: '-111.8867975', display_name: 'Salt Lake City, Salt Lake County, Utah, 84111, United States',
@@ -100,6 +134,25 @@ const VIEW_MARKS = /data-ov-view(?:-count|-open)?=|data-ov-view-count>/;
             }
         });
 
+        await check('a direct visit to a public listing: the pinned openvibe-shared client sends its open, once, with no sign-in', async () => {
+            const client = await t.get('/shared/ov-views.js');
+            assert.strictEqual(client.status, 200, 'the pinned client is served');
+            const r = await t.get(`/listings/${open}`);
+            const events = viewsClientOn(r.text, client.text).leave();
+            const opens = events.filter((e) => e.how === 'open');
+            assert.ok(opens.length >= 1, `the page's open is sent: ${JSON.stringify(events)}`);
+            assert.deepStrictEqual({ ...opens[0], session: undefined }, {
+                ref: { service: 'rent', kind: 'listing', id: open, site: 'rent' }, how: 'open', seconds: 0,
+                session: undefined, credentials: 'omit', auth: undefined,
+            }, 'at once, for this listing only, no cookie and no token');
+            assert.ok(events.every((e) => e.how === 'open' && e.ref.id === open), 'nothing but this listing\'s open');
+            assert.strictEqual(opens.filter((e) => e.seconds === 0).length, 2, 'the open at once and the one on leaving; no second open');
+
+            // A listing its owner opens after it was hidden sends nothing.
+            const mine = await t.get(`/listings/${hidden}`, { as: kim });
+            assert.deepStrictEqual(viewsClientOn(mine.text, client.text).leave(), [], 'a listing nobody else may see is not counted');
+        });
+
         await check('Homes shows the same listing under the same ref, with its count place', async () => {
             const r = await homes('/search?q=Salt+Lake+City&kind=home');
             assert.strictEqual(r.status, 200);
@@ -128,11 +181,37 @@ const VIEW_MARKS = /data-ov-view(?:-count|-open)?=|data-ov-view-count>/;
             }
         });
 
+        await check('past its 30 days and not yet swept: gone for everyone but its owner and staff, as in search', async () => {
+            const lee = t.network.addUser('lee');
+            for (const as of [null, lee]) {
+                const who = as ? 'a signed-in stranger' : 'a visitor';
+                const pageR = await t.get(`/listings/${lapsed}`, as ? { as } : {});
+                assert.strictEqual(pageR.status, 404, `${who}: the page`);
+                assert.ok(!pageR.text.includes('A house whose days are up'), `${who}: not a word of it`);
+                assert.strictEqual((await t.get(`/api/v1/listings/${lapsed}`, as ? { as } : {})).status, 404, `${who}: the API`);
+            }
+            const report = await t.get(`/api/v1/listings/${lapsed}/reports`, { as: lee, json: { reason: 'scam' }, headers: SAME });
+            assert.strictEqual(report.status, 404, 'nor can it be reported');
+            const reportForm = await t.get(`/listings/${lapsed}/reports`, { as: lee, form: { reason: 'scam' }, headers: SAME });
+            assert.strictEqual(reportForm.status, 404, 'nor through the page');
+            for (const as of [kim, ada]) {
+                const api = await t.get(`/api/v1/listings/${lapsed}`, { as });
+                assert.strictEqual(api.status, 200, 'its owner and staff still read it');
+                const pageR = await t.get(`/listings/${lapsed}`, { as });
+                assert.ok(/<meta name="robots" content="noindex/.test(pageR.text), 'and their page of it is not indexed');
+                assert.ok(!/Report this listing<\/button>/.test(pageR.text), 'and offers no report it would refuse');
+            }
+            // A listing inside its days is still open to anyone.
+            assert.strictEqual((await t.get(`/listings/${second}`)).status, 200);
+            assert.strictEqual((await t.get(`/api/v1/listings/${second}`)).status, 200);
+        });
+
         await check('when the clock passes a listing\'s 30 days, its page stops being counted at once', async () => {
             clock += 31 * 24 * 3600 * 1000;
             const r = await t.get(`/listings/${second}`, { as: kim });
             assert.strictEqual(r.status, 200, 'the row still says active, so it still opens');
             assert.ok(!VIEW_MARKS.test(r.text), 'but it is not counted');
+            assert.strictEqual((await t.get(`/listings/${second}`)).status, 404, 'and nobody else opens it any more');
         });
     } finally {
         await t.close();

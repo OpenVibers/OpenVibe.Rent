@@ -157,7 +157,7 @@ const store = require('../server/listings/store');
                     title: `Listing ${i}`, description: 'x', price: 10, currency: 'EUR', period: 'month',
                     city: 'Lisbon', region: null, country: 'PT', neighbourhood: null, bedrooms: null,
                     available_from: null, contact_url: null, state: 'active',
-                    created_at: limits.ctx.s.iso(), expires_at: limits.ctx.s.iso(),
+                    created_at: limits.ctx.s.iso(), expires_at: new Date(limits.ctx.s.now() + 30 * 24 * 3600 * 1000).toISOString(),
                 }));
             }
             let refused = null;

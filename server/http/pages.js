@@ -185,8 +185,9 @@ ${notice(p && p.detail ? p.detail : 'You are over the limit for this.', 'warn')}
         };
     };
 
+    /** Anyone, while it is active and inside its days (as search shows it); its owner and staff after that too. */
     const canSee = (req, row) => Boolean(row)
-        && (row.state === 'active' || (signedIn(req) && row.owner === requesterOf(req)) || staffViewer(req));
+        && (listings.isPublicNow(row, s.now()) || (signedIn(req) && row.owner === requesterOf(req)) || staffViewer(req));
 
     // ── Home ─────────────────────────────────────────────────
     // What the home shows is real and current: every rental site this search opens, the Census rents of 885 cities,
@@ -691,9 +692,11 @@ ${spans.length ? html`<ul class="check-quotes">${spans.map((x) => html`<li>“${
         const isMine = row.owner === requesterOf(req);
         const contact = row.contact_url || null;
         const check = await store.getCheck(s, row.id);
-        const view = viewRef(row, s.now());
+        const now = s.now();
+        const live = listings.isPublicNow(row, now);   // past its days, only its owner and staff reach it: not indexed, cached or reported
+        const view = viewRef(row, now);
         return page(req, res, {
-            index: row.state === 'active', cache: (row.state === 'active' && !signedIn(req)) ? PUBLIC_CACHE : null,
+            index: live, cache: (live && !signedIn(req)) ? PUBLIC_CACHE : null,
             title: truncate(row.title, 70),
             description: truncate(`${listings.KIND_TEXT[row.kind] || row.kind} in ${whereOf(row)} — ${row.description}`, 160),
             crumbs: [{ label: 'Home', href: '/' }, { label: 'Listings', href: '/listings' }, { label: truncate(row.title, 60) }],
@@ -733,7 +736,7 @@ ${isMine ? html`<section class="sc-sec" aria-labelledby="h-own"><h2 id="h-own">Y
 ${staffViewer(req) ? html`<section class="sc-sec" aria-labelledby="h-staff"><h2 id="h-staff">Staff</h2>
 <p class="small muted">${row.report_count} report${Number(row.report_count) === 1 ? '' : 's'}. <a href="/staff">The report queue</a>.</p></section>` : ''}
 
-${signedIn(req) && !isMine && row.state === 'active' ? oneTapReport(row) : ''}
+${signedIn(req) && !isMine && live ? oneTapReport(row) : ''}
 ${!signedIn(req) ? html`<div class="notice">Anyone signed in can <a href="/auth/login?next=${encodeURIComponent(`/listings/${row.id}`)}">report this listing</a>. ${listings.HIDE_AT_REPORTS} different reports hide it until OpenVibe staff look at it.</div>` : ''}
 </article>`,
         });
@@ -1038,7 +1041,7 @@ ${it.newCount ? html` <span class="badge info">${it.newCount} new</span>` : html
     r.post('/listings/:id/reports', mustSignIn('/listings'), budgeted('rent.listing.report'), async (req, res) => {
         if (!sameSite(req, res, '/listings')) return;
         const row = listings.isListingId(req.params.id) ? await store.get(s, req.params.id) : null;
-        if (!canSee(req, row) || row.state !== 'active') return page(req, res, {
+        if (!canSee(req, row) || !listings.isPublicNow(row, s.now())) return page(req, res, {
             title: 'No such listing',
             crumbs: [{ label: 'Home', href: '/' }, { label: 'Listings', href: '/listings' }, { label: 'Not found' }],
             body: html`<h1>No such listing</h1><p class="muted"><a href="/listings">See what is available</a>.</p>`,
