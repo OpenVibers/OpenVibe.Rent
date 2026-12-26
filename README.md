@@ -44,6 +44,11 @@ citation and its note that it cannot vouch for data once they leave BLS.gov.
 - **Search:** one place opens every for-sale site's own search (Zillow, Realtor.com, Redfin by ZIP, Homes.com, Trulia,
   Craigslist), the government and bank homes (HUD Homestore, Fannie Mae HomePath, Auction.com), land (LandWatch) and
   commercial property (LoopNet).
+- **Posted by people on OpenVibe.Rent** (`server/homes/posted.js`): on a Homes for sale or Commercial search, up to
+  six of Rent's own listings priced once (for sale), still live by Rent's rules (active, not expired), in that US
+  city with a region naming that state; each says "Posted on OpenVibe.Rent" and links to its Rent page, where
+  contact, reports and changes stay. No contact link, owner or report count on Homes; a failed read says so and is
+  never shown as an empty list.
 - **Around the place:** the state's county records (NETR Online's directory) and the FHFA price index for the area.
 - **Mortgage calculator:** server-side arithmetic, nothing saved.
 - **Homes by city** (`/in`, `/in/<state>`, `/in/<state>/<city>`; `server/homes/city-pages.js`): the median home value

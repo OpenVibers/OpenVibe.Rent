@@ -65,11 +65,22 @@ async function insert(s, row) {
 
 const get = (s, id) => s.db.maybe('SELECT * FROM rent_listings WHERE id = $1', [id]);
 
-/** Newest first, a page at a time, by cursor: the ULID's own order is the listing's order. */
-async function search(s, filters, { limit = listings.PAGE_SIZE, before = null } = {}) {
+/**
+ * Newest first, a page at a time, by cursor: the ULID's own order is the listing's order.
+ *
+ * `regionIn` (OpenVibe.Homes' search, server/homes/posted.js) keeps only listings whose free-text region, lowercased
+ * with every run of non-letters made one space and trimmed, is one of the given forms. It is part of the query, not a
+ * filter on the page it returns: newer listings of the same city in another region can never fill the page first.
+ */
+async function search(s, filters, { limit = listings.PAGE_SIZE, before = null, regionIn = null } = {}) {
     const w = buildWhere(filters, { nowISO: s.iso() });
     const values = [...w.values];
     let sql = `SELECT * FROM rent_listings WHERE ${w.sql}`;
+    if (regionIn) {
+        if (!regionIn.length) return { rows: [], next: null };
+        const marks = regionIn.map((r) => { values.push(r); return `$${values.length}`; });
+        sql += ` AND btrim(regexp_replace(lower(coalesce(region, '')), '[^a-z]+', ' ', 'g')) IN (${marks.join(', ')})`;
+    }
     if (before) { values.push(before); sql += ` AND id < $${values.length}`; }
     values.push(limit + 1);
     sql += ` ORDER BY id DESC LIMIT $${values.length}`;

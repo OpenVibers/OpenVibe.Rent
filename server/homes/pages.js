@@ -27,6 +27,8 @@ const { send, HOME_META } = require('../render/layout');
 const { html, raw, render, notice } = require('../render/html');
 const sites = require('./sites');
 const { monthly } = require('./mortgage');
+const { postedFor, rentFilters } = require('./posted');
+const listingRules = require('../listings/listings');
 const housingPlaces = require('../housing/places');
 const housingHpi = require('../housing/hpi');
 const cities = require('../aggregate/cities');
@@ -141,6 +143,24 @@ ${raw(showcase.cta({ title: 'Renting instead?', text: 'OpenVibe.Rent opens every
     }
     r.get('/', (req, res, next) => homePage(req, res).catch(next));
 
+    // ── Homes posted by people on OpenVibe.Rent (./posted.js): said where each comes from, a failed read said as such,
+    // and every action (contact, report, change) on Rent's own listing page, behind Rent's sign-in.
+    function postedSection(posted, { city, label }) {
+        if (!posted) return '';
+        const all = `${config.baseUrl}/listings?${listingRules.filtersToQuery(rentFilters({ city }))}`;
+        const body = posted.state === 'unavailable'
+            ? notice('Homes posted on OpenVibe.Rent can\'t be shown right now. This is not an empty list: try again in a few minutes.', 'warn')
+            : posted.state === 'empty'
+                ? html`<p class="muted">Nobody has posted one for sale in ${label} on OpenVibe.Rent yet.</p>`
+                : html`<ul class="homes-posted">${posted.items.map((i) => html`<li class="homes-card"><a class="homes-posted-title" href="${config.baseUrl}/listings/${i.id}">${i.title}</a>
+<p><b>${i.price}</b> · ${[i.neighbourhood, i.city].filter(Boolean).join(', ')}${i.bedrooms != null ? ` · ${i.bedrooms} bedroom${i.bedrooms === 1 ? '' : 's'}` : ''}</p>
+<p class="small muted">Posted on OpenVibe.Rent</p></li>`)}</ul>
+<p><a href="${all}">Everything for sale in ${city} on OpenVibe.Rent</a></p>`;
+        return html`<section class="sc-sec" aria-labelledby="h-posted"><h2 id="h-posted">Posted by people on OpenVibe.Rent</h2>
+${body}
+<p class="small muted">Each listing lives on OpenVibe.Rent: contact, reports and changes happen there. ${listingRules.SAFETY}</p></section>`;
+    }
+
     // ── One place, every site ────────────────────────────────
     const budget = ctx.limits.budget('rent.housing.search');
     async function searchPage(req, res, { limited = false } = {}) {
@@ -160,6 +180,7 @@ ${raw(showcase.cta({ title: 'Renting instead?', text: 'OpenVibe.Rent opens every
         let prices = null;
         if (inUs && config.hpi && config.hpi.enabled) { try { prices = await housingHpi.areaPricesFor(s, { city: place.city, state: place.state }); } catch { prices = null; } }
         const records = inUs ? sites.recordsUrl(place.state) : null;
+        const posted = inUs ? await postedFor(s, { city: place.city, state: place.state, kind: v.kind }, { log: ctx.log }) : null;
         const tab = (k) => `/search?${new URLSearchParams({ q: v.q || '', kind: k, ...(v.max ? { max: v.max } : {}), ...(v.beds ? { beds: v.beds } : {}) })}`;
         const pct = (n) => { const x = Math.round(n * 10) / 10; return `${x > 0 ? '+' : ''}${x.toFixed(1)} %`; };
         return page(req, res, {
@@ -174,8 +195,9 @@ ${problem ? notice(problem, 'warn') : ''}
 ${inUs ? html`<nav class="everywhere-kinds" aria-label="What to look for">${sites.KINDS.map((k) => (k === v.kind ? html`<span class="ew-kind on" aria-current="page">${sites.KIND_TEXT[k]}</span>` : html`<a class="ew-kind" href="${tab(k)}">${sites.KIND_TEXT[k]}</a>`))}</nav>
 <section class="sc-sec" aria-labelledby="h-sites"><h2 id="h-sites">On every site</h2>
 ${links.length ? html`<ul class="everywhere-sites">${links.map((l) => html`<li class="ew-site"><a class="ew-open" href="${l.url}" target="_blank" rel="noopener nofollow"><span class="ew-name">${l.name}</span><span class="ew-host">${hostOf(l.url)} ${raw(glyphs.svg('open', { size: 14 }))}</span></a><p class="ew-best">${l.best}</p></li>`)}</ul>
-<p class="small muted">Each link opens that site's own search in a new tab, with your filters where the site takes them. Offers, inspections and payments happen with the seller or an agent, never through a stranger's link. <a href="/sources">Where the numbers come from</a>.</p>` : raw(kit.empty({ icon: 'search', title: 'No site covers this place yet', text: 'The list starts with the United States; more places come next.', action: { href: '/listings', label: 'Browse homes on OpenVibe.Rent', icon: 'grid' } }))}
+<p class="small muted">Each link opens that site's own search in a new tab, with your filters where the site takes them. Offers, inspections and payments happen with the seller or an agent, never through a stranger's link. <a href="/sources">Where the numbers come from</a>.</p>` : raw(kit.empty({ icon: 'search', title: 'No site covers this place yet', text: 'The list starts with the United States; more places come next.', action: { href: `${config.baseUrl}/listings?kind=house`, label: 'Browse homes on OpenVibe.Rent', icon: 'grid' } }))}
 <p class="ew-board">Found one? <a href="${config.baseUrl}/board">Keep it on your board</a> on OpenVibe.Rent: homes from every site in one list, with your notes.</p></section>
+${postedSection(posted, { city: place.city, label })}
 <section class="sc-sec homes-context" aria-labelledby="h-context"><h2 id="h-context">Around ${label}</h2><div class="homes-cards">
 ${prices ? html`<aside class="hpi-card"><h3 class="hpi-title">Home prices around ${prices.place}</h3><div class="hpi-stats">${prices.year_change_pct != null ? html`<div class="hpi-stat"><span class="hpi-num${prices.year_change_pct < 0 ? ' hpi-down' : ''}">${pct(prices.year_change_pct)}</span><span class="hpi-label">over the past year</span></div>` : ''}${prices.five_year_change_pct != null ? html`<div class="hpi-stat"><span class="hpi-num${prices.five_year_change_pct < 0 ? ' hpi-down' : ''}">${pct(prices.five_year_change_pct)}</span><span class="hpi-label">over five years</span></div>` : ''}</div>
 <p class="hpi-note">FHFA all-transactions index, ${prices.latest}. An index of repeat sales, not a price. <a href="${prices.source.url}" rel="noopener">Source: ${prices.source.name}</a></p></aside>` : ''}
