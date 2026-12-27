@@ -36,6 +36,7 @@ const everywhere = require('../aggregate/everywhere');
 const { mountBoardPages } = require('./board-pages');
 const { mountCityPages, listingRentCheck, listingCity } = require('./city-pages');
 const cityList = require('../aggregate/cities');
+const { mountRentSources } = require('./sources-page');
 const home = require('../render/home-blocks');
 const { products } = require('openvibe-contracts');
 
@@ -295,7 +296,7 @@ ${raw(showcase.apps({
                 ],
             }))}
 
-${home.section('faq', 'Questions people ask', '', html`${home.fold('sites', 'Which sites does it search?', `${everywhere.SITES.length} sites`, html`<p class="small muted">Each one opens its own search at your place, so you see its newest listings without typing the search again.</p>${home.siteList(everywhere.SITES.map((x) => ({ name: x.name, host: `${x.host}${x.us ? '' : ' · worldwide'}`, best: x.best })), 'The United States first; more countries next. Listings, the landlord and the payment stay on each site.')}`)}${home.faq(FAQ)}`)}
+${home.section('faq', 'Questions people ask', '', html`${home.fold('sites', 'Which sites does it search?', `${everywhere.SITES.length} sites`, html`<p class="small muted">Each one opens its own search at your place, so you see its newest listings without typing the search again. <a href="/sources#site-links">How the links were checked</a>.</p>${home.siteList(everywhere.SITES.map((x) => ({ name: x.name, host: `${x.host}${x.us ? '' : ' · worldwide'}`, best: x.best })), 'The United States first; more countries next. Listings, the landlord and the payment stay on each site.')}`)}${home.faq(FAQ)}`)}
 
 ${raw(showcase.network({ service: 'rent' }))}
 ${raw(showcase.cta({ title: 'Have something to rent out?', text: 'Post it in a minute: a description, a price, a period and where it is. You can edit, renew or hide it at any time.', actions: [{ label: 'Post a listing', href: '/post', primary: true }, { label: 'Search every site', href: '/everywhere' }] }))}`)),
@@ -341,6 +342,7 @@ ${raw(showcase.cta({ title: 'Have something to rent out?', text: 'Post it in a m
             body: html`<h1>${label ? html`${everywhere.KIND_TEXT[v.kind]} near ${label}` : 'Search every rental site'}</h1>
 <p class="sc-lede">One search, every site: ${SITE_NAME} opens Craigslist, Facebook Marketplace, Zillow, Apartments.com, Zumper and more at the place and filters you choose, next to the listings people post here and affordable housing from HUD.</p>
 ${everywhereForm(v)}
+<p class="small muted"><a href="/sources#site-links">How these site links were checked</a></p>
 ${problem ? notice(problem, 'warn') : ''}
 ${place ? html`<nav class="everywhere-kinds" aria-label="What to look for">${everywhere.KINDS.map((k) => (k === v.kind ? html`<span class="ew-kind on" aria-current="page">${everywhere.KIND_TEXT[k]}</span>` : html`<a class="ew-kind" href="${tab(k)}">${everywhere.KIND_TEXT[k]}</a>`))}</nav>
 <section class="sc-sec" aria-labelledby="h-sites"><h2 id="h-sites">On every site</h2>
@@ -1035,6 +1037,7 @@ ${it.newCount ? html` <span class="badge info">${it.newCount} new</span>` : html
 
     // ── The board: listings kept from any site (http/board-pages.js) ──
     mountBoardPages(r, { config, s, page, signedIn, requesterOf, mustSignIn, budgeted, sameSite, signInPrompt });
+    mountRentSources(r, { s, page });
     mountCityPages(r, { config, page, fmr: ctx.fmr, rentCpi: ctx.rentCpi });
 
     // ── Reporting ────────────────────────────────────────────

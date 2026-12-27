@@ -53,6 +53,7 @@ const listingText = (row) => `${listings.KIND_TEXT[row.kind] || row.kind} in ${[
 async function publicPages(s) {
     const static_ = [
         { path: '/', changefreq: 'daily', priority: 1.0, title: HOME_META.rent.title, text: HOME_META.rent.description },
+        { path: '/sources', changefreq: 'weekly', priority: 0.6, title: 'Where rent numbers come from', text: 'Methods and coverage for Census, HUD and BLS, and how rental search links were checked.' },
         { path: '/everywhere', changefreq: 'weekly', priority: 0.9, title: 'Search every rental site', text: 'One search across Craigslist, Facebook Marketplace, Zillow, Apartments.com, Zumper, Rent.com and more: apartments, houses, rooms, furnished stays, commercial space, parking, storage and cars.' },
         { path: '/housing', changefreq: 'daily', priority: 0.8, title: 'Affordable housing near you', text: 'Public housing, tax-credit (LIHTC) and HUD-assisted properties, and the authorities and counselling agencies to apply through, near a place — from U.S. Department of Housing and Urban Development open data (public domain).' },
         { path: '/listings', changefreq: 'hourly', priority: 0.9, title: 'Listings for rent', text: 'Search every active listing by kind, city, country, price and period, newest first.' },
@@ -137,6 +138,7 @@ function createDiscoveryRoutes(ctx) {
             sections: [
                 { title: 'Start here', links: [
                     { title: HOME_META.rent.title, url: abs('/'), note: HOME_META.rent.description },
+                    { title: 'Where rent numbers come from', url: abs('/sources'), note: 'counted dataset coverage and rental search link checks' },
                     { title: 'Search every rental site', url: abs('/everywhere'), note: 'one place and filters open Craigslist, Facebook Marketplace, Zillow, Apartments.com, Zumper and more at once' },
                     { title: 'Rent by city', url: abs('/in'), note: 'typical rents by size in 885 US cities (Census ACS), with every rental site\'s search for each city' },
                     { title: 'Is this rent fair?', url: abs('/fair'), note: 'a quoted monthly rent against the city\'s median for that size' },
