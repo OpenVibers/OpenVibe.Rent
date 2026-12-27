@@ -28,7 +28,7 @@ const PUBLIC = cache.htmlHeaders({ maxAge: 3600 });
 const STYLES = ['css/everywhere.css', 'css/cities.css'];
 const HOMES_URL = 'https://openvibe.homes';
 
-const source = () => html`<p class="small muted city-source">Median gross rent (rent plus the utilities the renter pays): half of rentals cost less, half more. <a href="${cities.SOURCE.url}" rel="noopener">${cities.SOURCE.name}</a>, ${cities.SOURCE.years} (public domain). The ± is the Census' 90% margin of error. The Census median and HUD's Fair Market Rent are separate measures, shown side by side and never averaged.</p>`;
+const source = () => html`<p class="small muted city-source">Median gross rent (rent plus the utilities the renter pays): half of rentals cost less, half more. <a href="${cities.SOURCE.url}" rel="noopener">${cities.SOURCE.name}</a>, ${cities.SOURCE.years} (public domain). The ± is the Census' 90% margin of error. The Census median and HUD's Fair Market Rent are separate measures, shown side by side and never averaged. <a href="/sources">Methods and coverage</a>.</p>`;
 const cell = (c, key) => {
     const v = cities.rentText(c.rent[key]);
     return v ? html`${v}${c.moe[key] && c.rent[key] < 3501 ? html` <span class="moe">±$${c.moe[key].toLocaleString('en-US')}</span>` : ''}` : html`<span class="muted">not published</span>`;

@@ -91,7 +91,9 @@ const cardOf = (text, id) => { const i = text.indexOf(`id="${id}"`); return i < 
             const md = await homes('/sources.md');
             assert.strictEqual(md.status, 200, 'llms.txt links its Markdown twin');
             assert.ok(/^text\/markdown/.test(md.headers['content-type']) && md.text.includes('Where the numbers come from') && md.text.includes('Deep link'));
-            assert.strictEqual((await t.get('/sources')).status, 404, 'Rent\'s host does not serve Homes\' page');
+            const rent = await t.get('/sources');
+            assert.strictEqual(rent.status, 200);
+            assert.ok(cardOf(rent.text, 'bls') && !cardOf(rent.text, 'fhfa'), 'Rent has its own sources, not the Homes page');
         });
     } finally { await t.close(); }
 
