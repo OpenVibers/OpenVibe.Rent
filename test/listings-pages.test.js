@@ -27,7 +27,7 @@ const listings = require('../server/listings/listings');
         const latest = (/<section class="ovk-rail[^"]*" id="latest"[\s\S]*?<\/section>/.exec(r.text) || [''])[0];
         assert.ok(latest.includes('class="ovk-card') && latest.includes('A flat on the home page'), 'the latest listings are a rail of cards on the home page');
         assert.ok(latest.includes(`href="/listings/${made.json().id}"`), 'a card opens its listing');
-        assert.match(latest, /<a class="ovk-rail-more" href="\/listings">See all \d+/, 'See all opens every listing posted here');
+        assert.match(latest, /<a class="ovk-rail-more" href="\/listings"><span>See all \d+<\/span>/, 'See all opens every listing posted here');
         assert.match(r.text, /<a class="ovk-btn[^"]*" href="\/listings\?kind=apartment"><span>Apartment \d+<\/span><\/a>/, 'the kinds are quick filters');
         assert.ok(!r.text.includes('class="listing-list"'), 'the home is not the index: no stacked list of listings');
         // The site's places as a launcher (showcase.apps), each a link.
