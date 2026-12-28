@@ -31,9 +31,24 @@ const REPORT_NOTE = 'planted-report-note-2c7d';
 const REPORT_COUNT = '"report_count"';
 const SHARED_NOTES = 'planted-shared-notes-9e3a';
 const NONSENSE = ['nope', '\'"<x>'];
+// The walk asks /api/v1/everywhere and /api/v1/housing with q=x, and both geocode: a stand-in answers for Nominatim
+// and HUD, so the walk never reaches the real hosts (a CI runner they refuse would read as a 502 from this site).
+const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
+const upstreamAsked = [];
+const housingFetchImpl = async (url) => {
+    const u = new URL(String(url));
+    upstreamAsked.push(u.host);
+    if (u.pathname.endsWith('/search')) {
+        return json([{
+            lat: '30.2711286', lon: '-97.7436995', display_name: 'Austin, Travis County, Texas, United States', boundingbox: ['30.0986', '30.5168', '-97.9384', '-97.5614'],
+            address: { city: 'Austin', county: 'Travis County', state: 'Texas', 'ISO3166-2-lvl4': 'US-TX', postcode: '78701', country: 'United States', country_code: 'us' },
+        }]);
+    }
+    return json({ features: [] });
+};
 
 (async () => {
-    const t = await boot({ env: { OV_OAUTH_CLIENT_SECRET: OAUTH, RENT_BOARD_SHARING: '1' } });
+    const t = await boot({ housingFetchImpl, env: { OV_OAUTH_CLIENT_SECRET: OAUTH, RENT_BOARD_SHARING: '1' } });
     const [dev, other, reporter] = ['dev', 'other', 'reporter'].map((name) => t.network.addUser(name));
     const staff = t.network.addUser('root', { role: 'admin' });
     const devToken = t.network.userToken(dev);
@@ -106,6 +121,9 @@ const NONSENSE = ['nope', '\'"<x>'];
         assert.ok(reads.routes.some((r) => r.method === 'GET' && r.path === '/board/shared/:token'), 'the shared board page is walked');
         assert.strictEqual(cell('anonymous', `/board/shared/${OTHER_SHARE}`).status, 200, 'a real share link opens the board');
         assert.strictEqual(cell('anonymous', `/board/shared/${'a'.repeat(32)}`).status, 404, 'an unknown one does not');
+        // The geocoding routes are really answered, through the stand-in Nominatim and never the real one.
+        assert.strictEqual(cell('anonymous', '/api/v1/everywhere').status, 200, 'search everywhere geocodes the place');
+        assert.ok(upstreamAsked.length > 0, 'the walk geocoded through the stand-in');
         // Each planted secret is one a route really answers to the person allowed to see it.
         assert.ok(shown.owner.includes(CONTACT) && shown.owner.includes(REPORT_COUNT), 'the owner reads the contact link and the count');
         assert.ok([BOARD_URL, BOARD_NOTES, SAVED_Q].every((v) => shown.mine.includes(v)), 'dev reads their board and searches');
