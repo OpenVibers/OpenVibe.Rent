@@ -262,6 +262,12 @@ ${home.doors([{ href: '/fair', label: 'Is this rent fair?' }, { href: '/housing'
             description: HOME_META.rent.description,
             jsonLd,
             styles: [showcase.STYLESHEET, ...home.STYLES], localStyles: ['css/home.css'],
+            // What is far below the first screen is drawn when the reader comes near it (openvibe-shared docs/fold.md):
+            // the network's 61 sites (1,100 elements) and the shipped strip (its own block, frame.shipped). 12-30, the
+            // real home at 390 px, processor 4x slower: each cost 190 and 100 ms of the 520 ms the main thread was blocked.
+            // The network's place on a first visit is its open height, measured 320 to 1920 px (home.css, last lines; on a
+            // phone its own fold is closed); later visits keep the height it really took at that width.
+            fold: true,
             body: raw(foldedHome(html`${raw(hero)}
 ${home.stats([
         { value: everywhere.SITES.length, label: 'rental sites in one search', href: '/everywhere' },
@@ -298,7 +304,7 @@ ${raw(showcase.apps({
 
 ${home.section('faq', 'Questions people ask', '', html`${home.fold('sites', 'Which sites does it search?', `${everywhere.SITES.length} sites`, html`<p class="small muted">Each one opens its own search at your place, so you see its newest listings without typing the search again. <a href="/sources#site-links">How the links were checked</a>.</p>${home.siteList(everywhere.SITES.map((x) => ({ name: x.name, host: `${x.host}${x.us ? '' : ' · worldwide'}`, best: x.best })), 'The United States first; more countries next. Listings, the landlord and the payment stay on each site.')}`)}${home.faq(FAQ)}`)}
 
-${raw(showcase.network({ service: 'rent' }))}
+${raw(showcase.network({ service: 'rent' }).replace(/^<section /, '<section data-ov-fold="network" '))}
 ${raw(showcase.cta({ title: 'Have something to rent out?', text: 'Post it in a minute: a description, a price, a period and where it is. You can edit, renew or hide it at any time.', actions: [{ label: 'Post a listing', href: '/post', primary: true }, { label: 'Search every site', href: '/everywhere' }] }))}`)),
         });
     });
