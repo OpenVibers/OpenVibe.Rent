@@ -86,6 +86,8 @@ function setRelease(id) { if (id) RELEASE = String(id); }
 /**
  * o: title, description, body (html), viewer, config, path, index (default false), scripts [rel],
  *    viewOpen ("rent:listing:<id>": the page shows this public item, openvibe-shared ov-views.js counts it opened; boost.js carries <main>'s attributes to the next page),
+ *    fold: true when the page's blocks marked data-ov-fold are drawn as the reader comes near (openvibe-shared docs/fold.md):
+ *      <main> becomes the fold's root for this path only. The head line (ov-fold-first.js) is the shell's, on every page.
  *    fullTitle (the title is already whole: no site suffix), crumbs [{ label, href }], jsonLd [nodes] (serialised by openvibe-shared/seo), styles [openvibe-shared stylesheet names], localStyles [this service's own extra stylesheets under public/, e.g. css/housing.css]
  */
 function renderPage(o) {
@@ -157,7 +159,7 @@ ${render(scripts)}
         body: `<a class="skip" href="#main">Skip to content</a>
 <div id="navbar-mount"></div>
 <noscript><div class="account-bar" role="navigation" aria-label="Account">${render(account)}</div></noscript>
-<main id="main" class="page"${o.viewOpen ? ` data-ov-view-open="${esc(o.viewOpen)}"` : ''}>
+<main id="main" class="page"${o.viewOpen ? ` data-ov-view-open="${esc(o.viewOpen)}"` : ''}${o.fold ? ` data-ov-fold-root="${esc(pathNow.split('?')[0])}"` : ''}>
 ${render(crumbs)}
 ${render(o.body)}
 ${o.path === '/' && !homes ? frame.shipped({ service: 'rent', title: `Recently shipped on ${SITE_NAME}` }) : ''}
@@ -167,6 +169,8 @@ window.__OV_PAGE = ${JSON.stringify({ navbar: nav, footer }).replace(/</g, '\\u0
 document.addEventListener('DOMContentLoaded', function () {
   try { if (window.OpenVibeFooter) OpenVibeFooter.init(window.__OV_PAGE.footer); } catch (e) { /* the Frame is optional */ }
 });
+// A Boost move brings a new <main> the fold does not watch: a page that came in folded opens what it holds.
+document.addEventListener('ov:boost:load', function () { if (window.OVFold) OVFold.openAll(); });
 </script>`,
     });
 }
