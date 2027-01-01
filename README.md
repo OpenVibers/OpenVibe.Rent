@@ -421,5 +421,5 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 - openvibe-contracts: v0.522.0
 - openvibe-sdk: v0.266.0
 - openvibe-shared: v4.590.0
-- openvibe-publishing: v1.18.0
+- openvibe-publishing: v1.19.0
 <!-- versions:end -->
